@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ["22.14", "24"]
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dev dependencies
+        run: npm ci
+
+      - name: Check strict DAG & zero external runtime deps
+        run: npm run check:deps
+
+      - name: Build all packages
+        run: npm run build
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Pack & verify standalone tarball
+        run: npm run pack:release

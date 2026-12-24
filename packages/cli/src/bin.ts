@@ -8,7 +8,7 @@ import { runRpcServer } from "./rpc.js";
 import { HanSession } from "./session.js";
 import { runInteractiveTui } from "./tui/app.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 function checkNodeVersion(): void {
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
@@ -36,6 +36,8 @@ interface ParsedArgs {
   provider?: ProviderKind;
   mode?: PermissionMode;
   sandbox?: SandboxMode;
+  noTeam: boolean;
+  noMcp: boolean;
   cwd?: string;
 }
 
@@ -46,6 +48,8 @@ function parseArgs(argv: string[]): ParsedArgs {
     demo: false,
     help: false,
     version: false,
+    noTeam: false,
+    noMcp: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -62,6 +66,8 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (arg === "--provider") out.provider = argv[++i] as ProviderKind;
     else if (arg === "--mode") out.mode = argv[++i] as PermissionMode;
     else if (arg === "--sandbox") out.sandbox = argv[++i] as SandboxMode;
+    else if (arg === "--no-team") out.noTeam = true;
+    else if (arg === "--no-mcp") out.noMcp = true;
     else if (arg === "--resume") out.resume = argv[++i];
     else if (arg === "--cwd") out.cwd = argv[++i];
     else if (!out.subcommand && arg === "doctor") out.subcommand = "doctor";
@@ -108,6 +114,8 @@ Options:
   --base-url <url>                     Custom API base URL
   --mode <read-only|ask-on-write|auto-workspace>
   --sandbox <off|auto|seatbelt|bwrap>
+  --no-team                            Disable subagent delegation tools
+  --no-mcp                             Disable MCP servers
   --resume <session-id>                Resume a saved JSONL session
   --cwd <path>                         Workspace directory
   -v, --version                        Print version
@@ -136,6 +144,8 @@ async function main(): Promise<void> {
   if (args.baseURL) overrides.baseURL = args.baseURL;
   if (args.mode) overrides.mode = args.mode;
   if (args.sandbox) overrides.sandbox = args.sandbox;
+  if (args.noTeam) overrides.enableTeam = false;
+  if (args.noMcp) overrides.mcpServers = {};
 
   const config = loadConfig(workspaceRoot, overrides);
 

@@ -1,6 +1,6 @@
 {
   "name": "@han-agent/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Event-sourced agent loop, cache-stable prompt builder, two-stage compactor, loop guard, surgical edit tools, policy, and pluggable executors",
   "type": "module",
   "main": "./dist/index.js",
@@ -12,7 +12,7 @@
     }
   },
   "dependencies": {
-    "@han-agent/ai": "0.1.0"
+    "@han-agent/ai": "0.2.0"
   },
   "files": ["dist"]
 }

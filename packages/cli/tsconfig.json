@@ -7,7 +7,9 @@
   "references": [
     { "path": "../ai" },
     { "path": "../core" },
-    { "path": "../memory" }
+    { "path": "../memory" },
+    { "path": "../mcp" },
+    { "path": "../team" }
   ],
   "include": ["src/**/*.ts"]
 }

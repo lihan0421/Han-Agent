@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getHanHome, type PermissionMode, type SandboxMode } from "@han-agent/core";
+import type { McpServerConfig } from "@han-agent/mcp";
 
 export type ProviderKind = "anthropic" | "openai-responses" | "openai-compat" | "mock";
 
@@ -18,6 +19,8 @@ export interface HanConfig {
   sandbox: SandboxMode;
   postEditCommand?: string;
   maxStepsPerTurn: number;
+  mcpServers?: Record<string, McpServerConfig>;
+  enableTeam: boolean;
   hanHome: string;
 }
 
@@ -35,6 +38,8 @@ interface RawConfigFile {
   sandbox?: SandboxMode;
   postEditCommand?: string;
   maxStepsPerTurn?: number;
+  mcpServers?: Record<string, McpServerConfig>;
+  enableTeam?: boolean;
 }
 
 function readJsonSafe(filePath: string): RawConfigFile {
@@ -136,6 +141,8 @@ export function loadConfig(workspaceRoot: string, overrides?: Partial<HanConfig>
     sandbox,
     postEditCommand: overrides?.postEditCommand ?? merged.postEditCommand,
     maxStepsPerTurn: overrides?.maxStepsPerTurn ?? merged.maxStepsPerTurn ?? 24,
+    mcpServers: overrides?.mcpServers ?? merged.mcpServers,
+    enableTeam: overrides?.enableTeam ?? merged.enableTeam ?? true,
     hanHome,
   };
 }

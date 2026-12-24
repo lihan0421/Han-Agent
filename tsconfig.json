@@ -4,6 +4,8 @@
     { "path": "./packages/ai" },
     { "path": "./packages/core" },
     { "path": "./packages/memory" },
+    { "path": "./packages/mcp" },
+    { "path": "./packages/team" },
     { "path": "./packages/cli" }
   ]
 }

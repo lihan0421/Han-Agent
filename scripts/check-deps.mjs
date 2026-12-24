@@ -10,7 +10,15 @@ const ALLOWED_WORKSPACE_DEPS = {
   "@han-agent/ai": [],
   "@han-agent/core": ["@han-agent/ai"],
   "@han-agent/memory": ["@han-agent/ai", "@han-agent/core"],
-  "@han-agent/cli": ["@han-agent/ai", "@han-agent/core", "@han-agent/memory"],
+  "@han-agent/mcp": ["@han-agent/core"],
+  "@han-agent/team": ["@han-agent/ai", "@han-agent/core"],
+  "@han-agent/cli": [
+    "@han-agent/ai",
+    "@han-agent/core",
+    "@han-agent/memory",
+    "@han-agent/mcp",
+    "@han-agent/team",
+  ],
 };
 
 const errors = [];

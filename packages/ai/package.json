@@ -1,6 +1,6 @@
 {
   "name": "@han-agent/ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency vendor-neutral model adapters, SSE parser, retry, pricing, and ModelRouter for Han-Agent",
   "type": "module",
   "main": "./dist/index.js",

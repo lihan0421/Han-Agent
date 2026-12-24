@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../ai" },
+    { "path": "../core" }
+  ],
+  "include": ["src/**/*.ts"]
+}

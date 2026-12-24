@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import moduleApi from "node:module";
 import path from "node:path";
 
 export interface DiagnosticResult {
@@ -58,16 +59,16 @@ export async function runPostEditDiagnostics(
   }
 
   if (ext === ".ts" || ext === ".mts") {
-    const res = await runExecFile(process.execPath, ["--check", filePath], workspaceRoot, timeoutMs);
-    // Older Node 22 minors without native TS type-stripping report unknown file extension; treat gracefully as unsupported.
-    if (
-      !res.ok &&
-      (res.output.includes("ERR_UNKNOWN_FILE_EXTENSION") ||
-        res.output.includes("Unknown file extension"))
-    ) {
-      return null;
+    const stripFn = (moduleApi as { stripTypeScriptTypes?: (code: string) => string }).stripTypeScriptTypes;
+    if (typeof stripFn !== "function") return null;
+    try {
+      const src = fs.readFileSync(filePath, "utf8");
+      stripFn(src);
+      return { ok: true, checker: "stripTypeScriptTypes" };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, checker: "stripTypeScriptTypes", output: msg };
     }
-    return { ok: res.ok, checker: "node --check (ts)", output: res.ok ? undefined : res.output };
   }
 
   if (ext === ".py") {

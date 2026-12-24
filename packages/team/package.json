@@ -1,0 +1,19 @@
+{
+  "name": "@han-agent/team",
+  "version": "0.2.0",
+  "description": "Zero-dependency scoped subagent delegation, parallel read-only research, and coder-reviewer loop for Han-Agent",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@han-agent/ai": "0.2.0",
+    "@han-agent/core": "0.2.0"
+  },
+  "files": ["dist"]
+}

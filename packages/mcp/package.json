@@ -1,0 +1,18 @@
+{
+  "name": "@han-agent/mcp",
+  "version": "0.2.0",
+  "description": "Zero-dependency MCP stdio JSON-RPC 2.0 client with cache-safe deferred tool discovery for Han-Agent",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@han-agent/core": "0.2.0"
+  },
+  "files": ["dist"]
+}

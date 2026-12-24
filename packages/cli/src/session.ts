@@ -17,7 +17,9 @@ import {
   PermissionGate,
   SessionLog,
   type ApprovalCallback,
+  type SessionHook,
 } from "@han-agent/core";
+import { createMcpPlugin, type McpPlugin } from "@han-agent/mcp";
 import {
   appendMemory,
   createMemoryPlugin,
@@ -27,6 +29,7 @@ import {
   type DistillationResult,
   type MemoryPlugin,
 } from "@han-agent/memory";
+import { createTeamPlugin } from "@han-agent/team";
 import type { HanConfig, ProviderKind } from "./config.js";
 
 function buildProvider(
@@ -69,6 +72,7 @@ export interface HanSessionOptions {
 export class HanSession {
   readonly agent: Agent;
   readonly memory: MemoryPlugin;
+  readonly mcp?: McpPlugin;
   readonly log: SessionLog;
   readonly config: HanConfig;
   readonly workspaceRoot: string;
@@ -78,6 +82,7 @@ export class HanSession {
   private constructor(params: {
     agent: Agent;
     memory: MemoryPlugin;
+    mcp?: McpPlugin;
     log: SessionLog;
     config: HanConfig;
     workspaceRoot: string;
@@ -86,6 +91,7 @@ export class HanSession {
   }) {
     this.agent = params.agent;
     this.memory = params.memory;
+    this.mcp = params.mcp;
     this.log = params.log;
     this.config = params.config;
     this.workspaceRoot = params.workspaceRoot;
@@ -139,13 +145,23 @@ export class HanSession {
       hanHome: opts.config.hanHome,
     });
 
+    const hooks: SessionHook[] = [memory];
+    let mcp: McpPlugin | undefined;
+    if (opts.config.mcpServers && Object.keys(opts.config.mcpServers).length > 0) {
+      mcp = createMcpPlugin(opts.config.mcpServers);
+      hooks.push(mcp);
+    }
+    if (opts.config.enableTeam) {
+      hooks.push(createTeamPlugin({ router }));
+    }
+
     const agent = new Agent({
       workspaceRoot: opts.workspaceRoot,
       router,
       log,
       policy,
       executor,
-      hooks: [memory],
+      hooks,
       maxStepsPerTurn: opts.config.maxStepsPerTurn,
       hanHome: opts.config.hanHome,
       postEditCommand: opts.config.postEditCommand,
@@ -169,6 +185,7 @@ export class HanSession {
     return new HanSession({
       agent,
       memory,
+      mcp,
       log,
       config: opts.config,
       workspaceRoot: opts.workspaceRoot,
@@ -333,6 +350,9 @@ export class HanSession {
   }
 
   async close(): Promise<void> {
+    if (this.mcp) {
+      await this.mcp.close();
+    }
     this.memory.close();
     if (this.tempCleanupDir) {
       fs.rmSync(this.tempCleanupDir, { recursive: true, force: true });
