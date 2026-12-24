@@ -11,7 +11,15 @@ import {
 export interface OpenAIResponsesOptions {
   apiKey: string;
   baseURL?: string;
+  extraHeaders?: Record<string, string>;
   fetchImpl?: typeof fetch;
+}
+
+export function resolveOpenAIResponsesUrl(baseURL: string): string {
+  const clean = baseURL.replace(/\/+$/, "");
+  if (clean.endsWith("/responses")) return clean;
+  if (clean.endsWith("/v1")) return `${clean}/responses`;
+  return `${clean}/v1/responses`;
 }
 
 export function buildOpenAIResponsesPayload(req: ModelRequest): Record<string, unknown> {
@@ -27,6 +35,7 @@ export function buildOpenAIResponsesPayload(req: ModelRequest): Record<string, u
         });
       } else if (block.type === "text") {
         input.push({
+          type: "message",
           role: msg.role,
           content: [
             {
@@ -62,10 +71,11 @@ export function buildOpenAIResponsesPayload(req: ModelRequest): Record<string, u
   const payload: Record<string, unknown> = {
     model: req.model,
     stream: true,
+    store: false,
     instructions: req.system,
     input,
-    max_output_tokens: req.maxTokens ?? 4096,
   };
+  if (req.maxTokens !== undefined) payload.max_output_tokens = req.maxTokens;
   if (tools.length > 0) payload.tools = tools;
   if (req.temperature !== undefined) payload.temperature = req.temperature;
   return payload;
@@ -75,16 +85,18 @@ export class OpenAIResponsesProvider implements Provider {
   readonly id = "openai-responses";
   private readonly apiKey: string;
   private readonly baseURL: string;
+  private readonly extraHeaders: Record<string, string>;
   private readonly fetchImpl: typeof fetch;
 
   constructor(opts: OpenAIResponsesOptions) {
     this.apiKey = opts.apiKey;
     this.baseURL = (opts.baseURL ?? "https://api.openai.com").replace(/\/+$/, "");
+    this.extraHeaders = opts.extraHeaders ?? {};
     this.fetchImpl = opts.fetchImpl ?? fetch;
   }
 
   async *stream(req: ModelRequest, signal?: AbortSignal): AsyncIterable<StreamDelta> {
-    const url = `${this.baseURL}/v1/responses`;
+    const url = resolveOpenAIResponsesUrl(this.baseURL);
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
@@ -92,6 +104,7 @@ export class OpenAIResponsesProvider implements Provider {
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${this.apiKey}`,
+          ...this.extraHeaders,
         },
         body: JSON.stringify(buildOpenAIResponsesPayload(req)),
         signal,
@@ -115,7 +128,10 @@ export class OpenAIResponsesProvider implements Provider {
     }
 
     let sawToolCall = false;
+    let sawTextDelta = false;
     const itemIdToIndex = new Map<string, number>();
+    const startedToolIndices = new Set<number>();
+    const receivedToolArgDelta = new Set<number>();
 
     for await (const ev of parseSSE(res.body, signal)) {
       let data: Record<string, unknown>;
@@ -126,7 +142,13 @@ export class OpenAIResponsesProvider implements Provider {
       }
       const type = (data.type as string | undefined) ?? ev.event;
       if (type === "response.output_text.delta") {
+        sawTextDelta = true;
         yield { type: "text_delta", text: String(data.delta ?? "") };
+      } else if (type === "response.output_text.done") {
+        if (!sawTextDelta && typeof data.text === "string" && data.text.length > 0) {
+          yield { type: "text_delta", text: data.text };
+          sawTextDelta = true;
+        }
       } else if (type === "response.reasoning_summary_text.delta") {
         yield { type: "thinking_delta", thinking: String(data.delta ?? "") };
       } else if (type === "response.output_item.added") {
@@ -136,6 +158,7 @@ export class OpenAIResponsesProvider implements Provider {
           sawToolCall = true;
           const itemId = String(item.id ?? `item_${outputIndex}`);
           itemIdToIndex.set(itemId, outputIndex);
+          startedToolIndices.add(outputIndex);
           yield {
             type: "tool_use_start",
             index: outputIndex,
@@ -148,11 +171,39 @@ export class OpenAIResponsesProvider implements Provider {
       } else if (type === "response.function_call_arguments.delta") {
         const itemId = String(data.item_id ?? "");
         const idx = itemIdToIndex.get(itemId) ?? Number(data.output_index ?? 0);
+        receivedToolArgDelta.add(idx);
         yield { type: "tool_use_delta", index: idx, partialJson: String(data.delta ?? "") };
+      } else if (type === "response.function_call_arguments.done") {
+        const itemId = String(data.item_id ?? "");
+        const idx = itemIdToIndex.get(itemId) ?? Number(data.output_index ?? 0);
+        if (!receivedToolArgDelta.has(idx) && typeof data.arguments === "string" && data.arguments.length > 0) {
+          receivedToolArgDelta.add(idx);
+          yield { type: "tool_use_delta", index: idx, partialJson: data.arguments };
+        }
       } else if (type === "response.output_item.done") {
         const item = data.item as Record<string, unknown> | undefined;
         const outputIndex = Number(data.output_index ?? 0);
         if (item?.type === "function_call") {
+          sawToolCall = true;
+          const itemId = String(item.id ?? `item_${outputIndex}`);
+          if (!startedToolIndices.has(outputIndex)) {
+            startedToolIndices.add(outputIndex);
+            itemIdToIndex.set(itemId, outputIndex);
+            yield {
+              type: "tool_use_start",
+              index: outputIndex,
+              id: String(item.call_id ?? itemId),
+              name: String(item.name ?? ""),
+            };
+          }
+          if (
+            !receivedToolArgDelta.has(outputIndex) &&
+            typeof item.arguments === "string" &&
+            item.arguments.length > 0
+          ) {
+            receivedToolArgDelta.add(outputIndex);
+            yield { type: "tool_use_delta", index: outputIndex, partialJson: item.arguments };
+          }
           yield { type: "tool_use_end", index: outputIndex };
         } else if (item?.type === "reasoning" && typeof item.encrypted_content === "string") {
           yield { type: "thinking_signature", encrypted: item.encrypted_content };

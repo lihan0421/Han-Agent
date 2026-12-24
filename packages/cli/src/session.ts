@@ -21,26 +21,31 @@ import {
 import { createMemoryPlugin, type MemoryPlugin } from "@han-agent/memory";
 import type { HanConfig, ProviderKind } from "./config.js";
 
-function buildProvider(kind: ProviderKind, apiKey?: string, baseURL?: string): Provider {
+function buildProvider(
+  kind: ProviderKind,
+  apiKey?: string,
+  baseURL?: string,
+  extraHeaders?: Record<string, string>
+): Provider {
   if (kind === "anthropic") {
     if (!apiKey) {
       throw new Error(
         "Missing ANTHROPIC_API_KEY (or set HAN_PROVIDER=openai-responses/openai-compat, or run with --demo)."
       );
     }
-    return new AnthropicProvider({ apiKey, baseURL });
+    return new AnthropicProvider({ apiKey, baseURL, extraHeaders });
   }
   if (kind === "openai-responses") {
     if (!apiKey) {
       throw new Error("Missing OPENAI_API_KEY (or run with --demo).");
     }
-    return new OpenAIResponsesProvider({ apiKey, baseURL });
+    return new OpenAIResponsesProvider({ apiKey, baseURL, extraHeaders });
   }
   if (kind === "openai-compat") {
     if (!baseURL) {
       throw new Error("Missing HAN_BASE_URL for openai-compat provider (e.g. https://api.deepseek.com/v1).");
     }
-    return new OpenAICompatProvider({ apiKey, baseURL });
+    return new OpenAICompatProvider({ apiKey, baseURL, extraHeaders });
   }
   return new MockProvider([]);
 }
@@ -94,7 +99,12 @@ export class HanSession {
       opts.routerOverride ??
       new ModelRouter({
         main: {
-          provider: buildProvider(opts.config.provider, opts.config.apiKey, opts.config.baseURL),
+          provider: buildProvider(
+            opts.config.provider,
+            opts.config.apiKey,
+            opts.config.baseURL,
+            opts.config.httpHeaders
+          ),
           model: opts.config.model,
         },
         aux: opts.config.auxModel
@@ -102,7 +112,8 @@ export class HanSession {
               provider: buildProvider(
                 opts.config.auxProvider ?? opts.config.provider,
                 opts.config.auxApiKey ?? opts.config.apiKey,
-                opts.config.auxBaseURL ?? opts.config.baseURL
+                opts.config.auxBaseURL ?? opts.config.baseURL,
+                opts.config.httpHeaders
               ),
               model: opts.config.auxModel,
             }

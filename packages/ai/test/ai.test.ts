@@ -15,6 +15,8 @@ import {
   parseRetryAfterMs,
   parseSSE,
   ProviderError,
+  resolveAnthropicMessagesUrl,
+  resolveOpenAIResponsesUrl,
   withRetry,
 } from "../dist/index.js";
 
@@ -138,6 +140,52 @@ describe("@han-agent/ai", () => {
     assert.equal(resp.usage.cacheReadTokens, 150);
     assert.equal(resp.content[0]?.type, "thinking");
     if (resp.content[0]?.type === "thinking") assert.equal(resp.content[0].encrypted, "ENC_NEXT");
+  });
+
+  it("resolves /v1 proxy baseURLs without doubling, forwards extraHeaders, and handles done-only function_call args", async () => {
+    assert.equal(resolveOpenAIResponsesUrl("https://api.openai.com"), "https://api.openai.com/v1/responses");
+    assert.equal(resolveOpenAIResponsesUrl("https://proxy.example/v1"), "https://proxy.example/v1/responses");
+    assert.equal(resolveOpenAIResponsesUrl("https://proxy.example/v1/"), "https://proxy.example/v1/responses");
+    assert.equal(resolveOpenAIResponsesUrl("https://proxy.example/v1/responses"), "https://proxy.example/v1/responses");
+    assert.equal(resolveAnthropicMessagesUrl("https://api.anthropic.com"), "https://api.anthropic.com/v1/messages");
+    assert.equal(resolveAnthropicMessagesUrl("https://proxy.example/v1"), "https://proxy.example/v1/messages");
+    assert.equal(resolveAnthropicMessagesUrl("https://proxy.example/v1/messages"), "https://proxy.example/v1/messages");
+
+    const payload = buildOpenAIResponsesPayload({
+      model: "gpt-test",
+      system: "sys",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    });
+    assert.equal(payload.store, false);
+    assert.equal(payload.max_output_tokens, undefined);
+    assert.equal((payload.input as Array<Record<string, unknown>>)[0]?.type, "message");
+
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+    const sse = [
+      'data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read_file","arguments":"{\\"path\\":\\"calc.js\\"}"}}\n\n',
+      'data: {"type":"response.output_text.done","text":"Reading file"}\n\n',
+      'data: {"type":"response.completed","response":{"usage":{"input_tokens":50,"output_tokens":12}}}\n\n',
+    ];
+    const provider = new OpenAIResponsesProvider({
+      apiKey: "test-key",
+      baseURL: "https://proxy.example/v1",
+      extraHeaders: { "x-custom-header": "abc123" },
+      fetchImpl: async (url, init) => {
+        capturedUrl = String(url);
+        capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+        return new Response(makeStream(sse), { status: 200 });
+      },
+    });
+    const resp = await collectStream("gpt-test", provider.stream({ model: "gpt-test", system: "s", messages: [] }));
+    assert.equal(capturedUrl, "https://proxy.example/v1/responses");
+    assert.equal(capturedHeaders["x-custom-header"], "abc123");
+    assert.equal(resp.stopReason, "tool_use");
+    const toolBlock = resp.content.find((b) => b.type === "tool_use");
+    assert.ok(toolBlock && toolBlock.type === "tool_use");
+    assert.deepEqual(toolBlock.input, { path: "calc.js" });
+    const textBlock = resp.content.find((b) => b.type === "text");
+    assert.ok(textBlock && textBlock.type === "text" && textBlock.text === "Reading file");
   });
 
   it("OpenAICompatProvider reassembles streamed tool_calls and reasoning_content", async () => {

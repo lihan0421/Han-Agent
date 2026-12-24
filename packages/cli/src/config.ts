@@ -9,6 +9,7 @@ export interface HanConfig {
   model: string;
   apiKey?: string;
   baseURL?: string;
+  httpHeaders?: Record<string, string>;
   auxProvider?: ProviderKind;
   auxModel?: string;
   auxApiKey?: string;
@@ -25,6 +26,7 @@ interface RawConfigFile {
   model?: string;
   apiKey?: string;
   baseURL?: string;
+  httpHeaders?: Record<string, string>;
   auxProvider?: ProviderKind;
   auxModel?: string;
   auxApiKey?: string;
@@ -85,6 +87,24 @@ export function loadConfig(workspaceRoot: string, overrides?: Partial<HanConfig>
 
   const baseURL = overrides?.baseURL ?? process.env.HAN_BASE_URL ?? merged.baseURL;
 
+  let envHeaders: Record<string, string> | undefined;
+  if (process.env.HAN_HTTP_HEADERS) {
+    try {
+      const parsed = JSON.parse(process.env.HAN_HTTP_HEADERS) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        envHeaders = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          envHeaders[k] = String(v);
+        }
+      }
+    } catch {
+      // Ignore malformed HAN_HTTP_HEADERS env var.
+    }
+  }
+  const httpHeaders =
+    overrides?.httpHeaders ??
+    (merged.httpHeaders || envHeaders ? { ...(merged.httpHeaders ?? {}), ...(envHeaders ?? {}) } : undefined);
+
   const auxModel = overrides?.auxModel ?? process.env.HAN_AUX_MODEL ?? merged.auxModel;
   const auxProvider = overrides?.auxProvider ?? merged.auxProvider ?? provider;
   const auxApiKey = overrides?.auxApiKey ?? merged.auxApiKey ?? apiKey;
@@ -107,6 +127,7 @@ export function loadConfig(workspaceRoot: string, overrides?: Partial<HanConfig>
     model,
     apiKey,
     baseURL,
+    httpHeaders,
     auxProvider: auxModel ? auxProvider : undefined,
     auxModel,
     auxApiKey: auxModel ? auxApiKey : undefined,

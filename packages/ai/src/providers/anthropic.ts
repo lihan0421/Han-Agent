@@ -15,7 +15,15 @@ export interface AnthropicProviderOptions {
   apiKey: string;
   baseURL?: string;
   anthropicVersion?: string;
+  extraHeaders?: Record<string, string>;
   fetchImpl?: typeof fetch;
+}
+
+export function resolveAnthropicMessagesUrl(baseURL: string): string {
+  const clean = baseURL.replace(/\/+$/, "");
+  if (clean.endsWith("/messages")) return clean;
+  if (clean.endsWith("/v1")) return `${clean}/messages`;
+  return `${clean}/v1/messages`;
 }
 
 interface CacheControl {
@@ -122,17 +130,19 @@ export class AnthropicProvider implements Provider {
   private readonly apiKey: string;
   private readonly baseURL: string;
   private readonly version: string;
+  private readonly extraHeaders: Record<string, string>;
   private readonly fetchImpl: typeof fetch;
 
   constructor(opts: AnthropicProviderOptions) {
     this.apiKey = opts.apiKey;
     this.baseURL = (opts.baseURL ?? "https://api.anthropic.com").replace(/\/+$/, "");
     this.version = opts.anthropicVersion ?? "2023-06-01";
+    this.extraHeaders = opts.extraHeaders ?? {};
     this.fetchImpl = opts.fetchImpl ?? fetch;
   }
 
   async *stream(req: ModelRequest, signal?: AbortSignal): AsyncIterable<StreamDelta> {
-    const url = `${this.baseURL}/v1/messages`;
+    const url = resolveAnthropicMessagesUrl(this.baseURL);
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
@@ -141,6 +151,7 @@ export class AnthropicProvider implements Provider {
           "content-type": "application/json",
           "x-api-key": this.apiKey,
           "anthropic-version": this.version,
+          ...this.extraHeaders,
         },
         body: JSON.stringify(buildAnthropicPayload(req)),
         signal,

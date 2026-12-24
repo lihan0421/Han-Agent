@@ -36,10 +36,16 @@ export {
 } from "./pricing.js";
 export { defaultSleep, withRetry, type RetryOptions } from "./retry.js";
 export { ModelRouter, type GenerateResult, type ModelRole, type ModelRouterConfig, type ModelTarget } from "./router.js";
-export { AnthropicProvider, buildAnthropicPayload, type AnthropicProviderOptions } from "./providers/anthropic.js";
+export {
+  AnthropicProvider,
+  buildAnthropicPayload,
+  resolveAnthropicMessagesUrl,
+  type AnthropicProviderOptions,
+} from "./providers/anthropic.js";
 export {
   buildOpenAIResponsesPayload,
   OpenAIResponsesProvider,
+  resolveOpenAIResponsesUrl,
   type OpenAIResponsesOptions,
 } from "./providers/openai-responses.js";
 export {
