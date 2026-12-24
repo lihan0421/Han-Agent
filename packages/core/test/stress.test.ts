@@ -11,6 +11,7 @@ import {
   PermissionGate,
   readFileTool,
   runPostEditDiagnostics,
+  semanticCompact,
   SessionLog,
 } from "../dist/index.js";
 
@@ -206,5 +207,24 @@ describe("@han-agent/core stress & security", () => {
       const badDiag = await runPostEditDiagnostics(path.join(ws, "src", "bad.ts"), ws);
       assert.ok(badDiag && badDiag.ok === false);
     }
+  });
+
+  it("semanticCompact no-ops without calling auxModel when splitIdx is 0 (never inflates short context)", async () => {
+    const auxMock = new MockProvider([{ type: "response", text: "SHOULD_NOT_BE_CALLED" }]);
+    const router = new ModelRouter({ main: { provider: auxMock, model: "mock-model" } });
+    const shortMsgs = [
+      { role: "user" as const, content: [{ type: "text" as const, text: "hi" }] },
+      { role: "assistant" as const, content: [{ type: "text" as const, text: "hello" }] },
+      { role: "user" as const, content: [{ type: "text" as const, text: "status?" }] },
+    ];
+    const res = await semanticCompact(router, "sys", [], shortMsgs, {
+      initialGoal: "hi",
+      activePlan: [],
+      keepRecentMessages: 6,
+    });
+    assert.equal(res.replacedCount, 0);
+    assert.equal(res.afterTokens, res.beforeTokens);
+    assert.equal(res.compactedMessages.length, shortMsgs.length);
+    assert.equal(auxMock.requests.length, 0);
   });
 });

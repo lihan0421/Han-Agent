@@ -75,6 +75,10 @@ export async function runRpcServer(session: HanSession): Promise<void> {
           }
         })();
       } else if (method === "session.close") {
+        if (activeTurn) {
+          session.agent.abort();
+          await activeTurn;
+        }
         await session.agent.endSession("rpc_close");
         send({ id, result: { ok: true } });
         rl.close();

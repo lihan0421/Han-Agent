@@ -201,6 +201,13 @@ export class Agent {
       activePlan: this.activePlan,
       signal,
     });
+    if (sc.replacedCount === 0) {
+      return {
+        beforeTokens,
+        afterTokens: estimateMessagesTokens(prefix.system, this.workingMessages, prefix.tools),
+        stage: 1,
+      };
+    }
     this.workingMessages = sc.compactedMessages;
     this.log.append({
       type: "compaction",
@@ -317,8 +324,10 @@ export class Agent {
       const sc = await semanticCompact(this.router, prefix.system, prefix.tools, this.workingMessages, {
         initialGoal: this.initialGoal,
         activePlan: this.activePlan,
+        keepRecentMessages: forceStage2 ? 2 : undefined,
         signal,
       });
+      if (sc.replacedCount === 0) return events;
       this.workingMessages = sc.compactedMessages;
       this.log.append({
         type: "compaction",

@@ -157,8 +157,21 @@ export async function semanticCompact(
 ): Promise<SemanticCompactResult> {
   const beforeTokens = estimateMessagesTokens(system, messages, tools);
   const splitIdx = findSafeSplitIndex(messages, opts.keepRecentMessages ?? 6);
-  const head = messages.slice(0, splitIdx);
-  const tail = messages.slice(splitIdx);
+  // Nothing safely compactable before the tail: avoid calling auxModel or inflating context.
+  if (splitIdx === 0 && opts.keepRecentMessages !== 2) {
+    return {
+      summary: "",
+      replacedCount: 0,
+      retainedTailCount: messages.length,
+      compactedMessages: messages,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUsd: 0 },
+      beforeTokens,
+      afterTokens: beforeTokens,
+    };
+  }
+  const effectiveSplit = splitIdx === 0 ? Math.max(1, messages.length - 1) : splitIdx;
+  const head = messages.slice(0, effectiveSplit);
+  const tail = messages.slice(effectiveSplit);
 
   const transcript = renderMessagesForSummary(head);
   const goalBlock = opts.initialGoal ? `Initial User Goal:\n${opts.initialGoal}\n\n` : "";
