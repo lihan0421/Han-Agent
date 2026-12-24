@@ -1,0 +1,23 @@
+name: Feature Request
+description: Propose a new tool, provider, plugin, or UX improvement
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What pain point does this solve in real-world coding workflows?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design
+      description: Which package (`ai`, `tui`, `core`, `memory`, `mcp`, `team`, `bench`, `cli`) should own this? Does it preserve zero external runtime dependencies?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
