@@ -153,7 +153,7 @@ export class MemoryStore {
     if (opts?.projectOnly && opts.workspaceRoot) {
       const stmt = this.db.prepare(`
         SELECT m.session_id, m.event_id, m.ts, m.event_type, m.workspace_root,
-               snippet(events_fts, 0, '[', ']', '...', 18) AS snip,
+               snippet(events_fts, 0, '', '', '...', 18) AS snip,
                bm25(events_fts) AS score
         FROM events_fts
         JOIN events_meta m ON m.rowid = events_fts.rowid
@@ -175,7 +175,7 @@ export class MemoryStore {
 
     const stmt = this.db.prepare(`
       SELECT m.session_id, m.event_id, m.ts, m.event_type, m.workspace_root,
-             snippet(events_fts, 0, '[', ']', '...', 18) AS snip,
+             snippet(events_fts, 0, '', '', '...', 18) AS snip,
              bm25(events_fts) AS score
       FROM events_fts
       JOIN events_meta m ON m.rowid = events_fts.rowid

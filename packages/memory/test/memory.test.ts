@@ -69,6 +69,8 @@ describe("@han-agent/memory", () => {
     const hits = store.search("hydration-mismatch Foo:Bar", { projectOnly: true, workspaceRoot: ws });
     assert.equal(hits.length, 1);
     assert.equal(hits[0]?.sessionId, "mem-s1");
+    // Ensure FTS5 snippet does NOT corrupt identifiers/paths with [bracket] highlight markers.
+    assert.ok(!hits[0]?.snippet.includes("[hydration]"), `Unexpected bracket marker in snippet: ${hits[0]?.snippet}`);
     store.close();
   });
 
