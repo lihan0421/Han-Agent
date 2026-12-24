@@ -13,7 +13,7 @@ fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(stageDir, { recursive: true });
 
 // Copy compiled JS + declarations of all 4 packages into a single self-contained layout.
-const packages = ["ai", "core", "memory", "mcp", "team", "cli"];
+const packages = ["ai", "tui", "core", "memory", "mcp", "team", "bench", "cli"];
 for (const pkg of packages) {
   const srcDist = path.join(rootDir, "packages", pkg, "dist");
   if (!fs.existsSync(srcDist)) {
@@ -31,7 +31,7 @@ function rewriteImports(dir, pkgName) {
       rewriteImports(full, pkgName);
     } else if (entry.isFile() && (entry.name.endsWith(".js") || entry.name.endsWith(".d.ts"))) {
       let text = fs.readFileSync(full, "utf8");
-      text = text.replace(/from\s+["']@han-agent\/(ai|core|memory|mcp|team|cli)["']/g, (_m, target) => {
+      text = text.replace(/from\s+["']@han-agent\/(ai|tui|core|memory|mcp|team|bench|cli)["']/g, (_m, target) => {
         const rel = path
           .relative(path.dirname(full), path.join(stageDir, "vendor", target, "index.js"))
           .replaceAll(path.sep, "/");
@@ -62,11 +62,13 @@ const releasePkg = {
   },
   exports: {
     ".": "./vendor/cli/index.js",
+    "./tui": "./vendor/tui/index.js",
     "./core": "./vendor/core/index.js",
     "./ai": "./vendor/ai/index.js",
     "./memory": "./vendor/memory/index.js",
     "./mcp": "./vendor/mcp/index.js",
     "./team": "./vendor/team/index.js",
+    "./bench": "./vendor/bench/index.js",
   },
   files: ["vendor", "README.md"],
 };
@@ -97,9 +99,14 @@ try {
     encoding: "utf8",
     env: { ...process.env, HAN_HOME: path.join(verifyDir, "han-home") },
   });
+  const benchOut = execFileSync(process.execPath, [packedBin, "bench", "--mock"], {
+    encoding: "utf8",
+    env: { ...process.env, HAN_HOME: path.join(verifyDir, "han-home") },
+  });
   console.log(`Release tarball verified: ${tgzPath}`);
   console.log(`  han --version => ${ver}`);
   console.log(`  han doctor    => OK (${doctorOut.trim().split("\n").length} checks)`);
+  console.log(`  han bench     => ${benchOut.includes("8/8 (100%)") ? "8/8 (100%)" : "CHECK OUTPUT"}`);
 } finally {
   fs.rmSync(verifyDir, { recursive: true, force: true });
 }

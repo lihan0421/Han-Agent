@@ -79,6 +79,7 @@ function fallbackWalk(rootDir: string, glob?: string, maxResults = 1000): string
 }
 
 export const findFilesTool: Tool = {
+  readOnly: true,
   definition: {
     name: "find_files",
     description:

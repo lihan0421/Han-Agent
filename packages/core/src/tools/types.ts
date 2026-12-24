@@ -27,5 +27,7 @@ export interface ToolOutput {
 
 export interface Tool {
   readonly definition: ToolDefinition;
+  /** When true, consecutive read-only tool calls in the same turn run concurrently. */
+  readonly readOnly?: boolean;
   execute(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutput>;
 }

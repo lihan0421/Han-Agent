@@ -2,10 +2,12 @@
   "files": [],
   "references": [
     { "path": "./packages/ai" },
+    { "path": "./packages/tui" },
     { "path": "./packages/core" },
     { "path": "./packages/memory" },
     { "path": "./packages/mcp" },
     { "path": "./packages/team" },
+    { "path": "./packages/bench" },
     { "path": "./packages/cli" }
   ]
 }

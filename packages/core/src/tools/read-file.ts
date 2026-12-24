@@ -4,6 +4,7 @@ import { spillToolOutput } from "../spill.js";
 import type { Tool } from "./types.js";
 
 export const readFileTool: Tool = {
+  readOnly: true,
   definition: {
     name: "read_file",
     description: "Read a text file with line numbers. Always call this before editing an existing file.",

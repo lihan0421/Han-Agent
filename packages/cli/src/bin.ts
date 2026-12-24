@@ -1,5 +1,21 @@
 #!/usr/bin/env node
-import { getSessionFilePath, listSessionIds, SessionLog, type PermissionMode, type SandboxMode } from "@han-agent/core";
+import fs from "node:fs";
+import {
+  AnthropicProvider,
+  ModelRouter,
+  OpenAICompatProvider,
+  OpenAIResponsesProvider,
+  type ImageBlock,
+} from "@han-agent/ai";
+import { formatBenchmarkMarkdown, runBenchmark } from "@han-agent/bench";
+import {
+  getSessionFilePath,
+  listSessionIds,
+  loadImageAttachment,
+  SessionLog,
+  type PermissionMode,
+  type SandboxMode,
+} from "@han-agent/core";
 import { listArchivedSkills, MemoryStore, restoreSkill, runCuratorPass, scanSkills } from "@han-agent/memory";
 import { loadConfig, type HanConfig, type ProviderKind } from "./config.js";
 import { runDoctor } from "./doctor.js";
@@ -8,7 +24,7 @@ import { runRpcServer } from "./rpc.js";
 import { HanSession } from "./session.js";
 import { runInteractiveTui } from "./tui/app.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 function checkNodeVersion(): void {
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
@@ -25,10 +41,14 @@ interface ParsedArgs {
   json: boolean;
   rpc: boolean;
   demo: boolean;
+  mock: boolean;
   help: boolean;
   version: boolean;
-  subcommand?: "doctor" | "init" | "sessions" | "memory-reindex" | "memory-search" | "skills";
+  subcommand?: "doctor" | "init" | "sessions" | "memory-reindex" | "memory-search" | "skills" | "bench";
   subArg?: string;
+  images: string[];
+  tasks?: string[];
+  outFile?: string;
   resume?: string;
   model?: string;
   auxModel?: string;
@@ -46,10 +66,12 @@ function parseArgs(argv: string[]): ParsedArgs {
     json: false,
     rpc: false,
     demo: false,
+    mock: false,
     help: false,
     version: false,
     noTeam: false,
     noMcp: false,
+    images: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -59,6 +81,14 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (arg === "--json") out.json = true;
     else if (arg === "--rpc") out.rpc = true;
     else if (arg === "--demo") out.demo = true;
+    else if (arg === "--mock") out.mock = true;
+    else if (arg === "--image") {
+      const p = argv[++i];
+      if (p) out.images.push(p);
+    } else if (arg === "--tasks") {
+      const t = argv[++i];
+      if (t) out.tasks = t.split(",").map((s) => s.trim()).filter(Boolean);
+    } else if (arg === "--out") out.outFile = argv[++i];
     else if (arg === "-p" || arg === "--print") out.prompt = argv[++i] ?? "";
     else if (arg === "--model") out.model = argv[++i];
     else if (arg === "--aux-model") out.auxModel = argv[++i];
@@ -72,6 +102,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (arg === "--cwd") out.cwd = argv[++i];
     else if (!out.subcommand && arg === "doctor") out.subcommand = "doctor";
     else if (!out.subcommand && arg === "init") out.subcommand = "init";
+    else if (!out.subcommand && arg === "bench") out.subcommand = "bench";
     else if (!out.subcommand && arg === "sessions") out.subcommand = "sessions";
     else if (!out.subcommand && arg === "memory" && argv[i + 1] === "reindex") {
       out.subcommand = "memory-reindex";
@@ -101,6 +132,7 @@ Usage:
   han --rpc                            Start stdio JSON-RPC 2.0 server
   han --demo [--json]                  Run zero-key offline demo in isolated temp workspace
   han init [options]                   Initialize ~/.han/config.json (0600 permissions)
+  han bench [--mock] [--tasks a,b]     Run 8-task coding benchmark (Pass@1, cache, cost)
   han doctor                           Check runtime, SQLite FTS5, git, rg & OS sandbox
   han sessions                         List recent saved JSONL sessions
   han memory search "<query>"          Search past sessions via SQLite FTS5
@@ -114,6 +146,8 @@ Options:
   --base-url <url>                     Custom API base URL
   --mode <read-only|ask-on-write|auto-workspace>
   --sandbox <off|auto|seatbelt|bwrap>
+  --image <path>                       Attach image file to prompt (repeatable)
+  --out <file>                         Write benchmark report (Markdown/JSON) to file
   --no-team                            Disable subagent delegation tools
   --no-mcp                             Disable MCP servers
   --resume <session-id>                Resume a saved JSONL session
@@ -148,6 +182,47 @@ async function main(): Promise<void> {
   if (args.noMcp) overrides.mcpServers = {};
 
   const config = loadConfig(workspaceRoot, overrides);
+
+  if (args.subcommand === "bench") {
+    const routerFactory = () => {
+      const mk = () => {
+        if (config.provider === "anthropic") {
+          if (!config.apiKey) throw new Error("Missing ANTHROPIC_API_KEY (or pass --mock)");
+          return new AnthropicProvider({ apiKey: config.apiKey, baseURL: config.baseURL, extraHeaders: config.httpHeaders });
+        }
+        if (config.provider === "openai-responses") {
+          if (!config.apiKey) throw new Error("Missing OPENAI_API_KEY (or pass --mock)");
+          return new OpenAIResponsesProvider({ apiKey: config.apiKey, baseURL: config.baseURL, extraHeaders: config.httpHeaders });
+        }
+        if (!config.baseURL) throw new Error("Missing HAN_BASE_URL for openai-compat (or pass --mock)");
+        return new OpenAICompatProvider({ apiKey: config.apiKey, baseURL: config.baseURL, extraHeaders: config.httpHeaders });
+      };
+      return new ModelRouter({ main: { provider: mk(), model: config.model } });
+    };
+
+    const report = await runBenchmark({
+      taskIds: args.tasks,
+      model: args.mock ? "mock-model" : config.model,
+      mock: args.mock,
+      routerFactory: args.mock ? undefined : routerFactory,
+      onTaskEnd: args.json
+        ? undefined
+        : (r) => {
+            console.log(
+              `${r.passed ? "✓" : "✗"} ${r.id.padEnd(22)} tools=${r.toolCalls} cache=${r.cacheHitPct}% $${r.costUsd.toFixed(5)} (${(r.durationMs / 1000).toFixed(1)}s) — ${r.detail}`
+            );
+          },
+    });
+    const rendered = args.json ? JSON.stringify(report, null, 2) : formatBenchmarkMarkdown(report);
+    if (args.outFile) fs.writeFileSync(args.outFile, `${rendered}\n`, "utf8");
+    if (args.json) {
+      console.log(rendered);
+    } else {
+      console.log(`\n${rendered}`);
+    }
+    process.exitCode = report.passed === report.total ? 0 : 1;
+    return;
+  }
 
   if (args.subcommand === "init") {
     const res = runInit({
@@ -276,7 +351,8 @@ async function main(): Promise<void> {
 
     if (args.demo || args.prompt !== undefined) {
       const prompt = args.prompt ?? "Fix the bugs in math.js and save a project note.";
-      for await (const ev of session.agent.runTurn(prompt)) {
+      const attachedImages: ImageBlock[] = args.images.map((p) => loadImageAttachment(p, workspaceRoot));
+      for await (const ev of session.agent.runTurn(prompt, { images: attachedImages })) {
         if (args.json) {
           process.stdout.write(`${JSON.stringify(ev)}\n`);
         } else {

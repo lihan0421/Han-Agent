@@ -12,7 +12,7 @@ const binPath = path.resolve(here, "../dist/bin.js");
 describe("@han-agent/cli", () => {
   it("supports --version and --help", () => {
     const ver = execFileSync(process.execPath, [binPath, "--version"], { encoding: "utf8" }).trim();
-    assert.equal(ver, "0.2.0");
+    assert.equal(ver, "0.3.0");
     const help = execFileSync(process.execPath, [binPath, "--help"], { encoding: "utf8" });
     assert.ok(help.includes("Han-Agent"));
     assert.ok(help.includes("--rpc"));
@@ -137,7 +137,16 @@ describe("@han-agent/cli", () => {
       const helpRes = await handleSlashCommand("/help", session);
       assert.ok(helpRes.output?.includes("/compact"));
       assert.ok(helpRes.output?.includes("/fork"));
+      assert.ok(helpRes.output?.includes("/theme"));
+      const themeRes = await handleSlashCommand("/theme mono", session);
+      assert.equal(themeRes.setTheme, "mono");
       await session.close();
+
+      const benchOut = execFileSync(process.execPath, [binPath, "bench", "--mock"], {
+        encoding: "utf8",
+        env: { ...process.env, HAN_HOME: hanHome },
+      });
+      assert.ok(benchOut.includes("8/8 (100%)"));
     } finally {
       fs.rmSync(hanHome, { recursive: true, force: true });
       fs.rmSync(ws, { recursive: true, force: true });

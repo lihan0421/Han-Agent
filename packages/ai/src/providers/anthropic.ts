@@ -42,6 +42,16 @@ function toAnthropicBlock(block: ContentBlock, cache?: CacheControl): Record<str
   switch (block.type) {
     case "text":
       return { type: "text", text: block.text, ...cc };
+    case "image":
+      return {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: block.mediaType,
+          data: block.dataBase64,
+        },
+        ...cc,
+      };
     case "thinking":
       return block.signature
         ? { type: "thinking", thinking: block.thinking, signature: block.signature }

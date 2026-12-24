@@ -1,0 +1,15 @@
+{
+  "name": "@han-agent/tui",
+  "version": "0.3.0",
+  "description": "Zero-dependency differential ANSI renderer, themes, markdown/diff formatting, fuzzy picker, and multiline editor for Han-Agent",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"]
+}

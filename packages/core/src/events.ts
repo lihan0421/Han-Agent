@@ -33,6 +33,7 @@ export type SessionEvent =
       turn: number;
       text: string;
       runtimeContext?: string;
+      images?: Array<{ mediaType: string; bytes: number; label?: string }>;
     }
   | {
       id: number;

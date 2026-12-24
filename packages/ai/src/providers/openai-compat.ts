@@ -46,7 +46,8 @@ export function buildOpenAICompatPayload(req: ModelRequest): Record<string, unkn
       if (toolCalls.length > 0) out.tool_calls = toolCalls;
       messages.push(out);
     } else {
-      const textParts: string[] = [];
+      const contentParts: Array<Record<string, unknown>> = [];
+      let hasImage = false;
       for (const b of msg.content) {
         if (b.type === "tool_result") {
           messages.push({
@@ -55,11 +56,24 @@ export function buildOpenAICompatPayload(req: ModelRequest): Record<string, unkn
             content: b.content,
           });
         } else if (b.type === "text") {
-          textParts.push(b.text);
+          contentParts.push({ type: "text", text: b.text });
+        } else if (b.type === "image") {
+          hasImage = true;
+          contentParts.push({
+            type: "image_url",
+            image_url: { url: `data:${b.mediaType};base64,${b.dataBase64}` },
+          });
         }
       }
-      if (textParts.length > 0) {
-        messages.push({ role: "user", content: textParts.join("\n") });
+      if (contentParts.length > 0) {
+        if (hasImage) {
+          messages.push({ role: "user", content: contentParts });
+        } else {
+          messages.push({
+            role: "user",
+            content: contentParts.map((p) => String(p.text ?? "")).join("\n"),
+          });
+        }
       }
     }
   }

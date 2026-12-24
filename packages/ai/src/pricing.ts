@@ -246,6 +246,9 @@ export function estimateMessagesTokens(
         case "text":
           total += estimateTokens(block.text);
           break;
+        case "image":
+          total += 1000;
+          break;
         case "thinking":
           total += estimateTokens(block.thinking);
           break;

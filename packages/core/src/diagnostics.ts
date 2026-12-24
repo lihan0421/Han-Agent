@@ -61,6 +61,13 @@ export async function runPostEditDiagnostics(
   if (ext === ".ts" || ext === ".mts") {
     const stripFn = (moduleApi as { stripTypeScriptTypes?: (code: string) => string }).stripTypeScriptTypes;
     if (typeof stripFn !== "function") return null;
+    const origEmitWarning = process.emitWarning;
+    // Suppress Node's one-time ExperimentalWarning for stripTypeScriptTypes during inline checks.
+    process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
+      const msg = typeof warning === "string" ? warning : warning.message;
+      if (msg.includes("stripTypeScriptTypes")) return;
+      return (origEmitWarning as (...a: unknown[]) => void).call(process, warning, ...args);
+    }) as typeof process.emitWarning;
     try {
       const src = fs.readFileSync(filePath, "utf8");
       stripFn(src);
@@ -68,6 +75,8 @@ export async function runPostEditDiagnostics(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { ok: false, checker: "stripTypeScriptTypes", output: msg };
+    } finally {
+      process.emitWarning = origEmitWarning;
     }
   }
 

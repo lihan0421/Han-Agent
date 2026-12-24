@@ -17,6 +17,7 @@ export interface CommandResult {
   exit?: boolean;
   clear?: boolean;
   switchSessionId?: string;
+  setTheme?: "dark" | "light" | "mono";
 }
 
 export function formatCostReport(session: HanSession): string {
@@ -56,6 +57,7 @@ export async function handleSlashCommand(rawLine: string, session: HanSession): 
           "  /skills [list|show <n>|archive <n>|restore <n>|curate]",
           "  /undo                     Atomically revert the last edited turn",
           "  /mode <m>                 Switch permission mode (read-only | ask-on-write | auto-workspace)",
+          "  /theme <t>                Switch TUI theme (dark | light | mono)",
           "  /sandbox <s>              Show sandbox mode (off | auto | seatbelt | bwrap)",
           "  /resume [id]              List recent sessions or switch to a session ID",
           "  /clear                    Clear screen",
@@ -248,6 +250,16 @@ export async function handleSlashCommand(rawLine: string, session: HanSession): 
       }
       session.agent.policy.mode = arg as PermissionMode;
       return { handled: true, output: `Permission mode set to: ${arg}` };
+    }
+
+    case "theme": {
+      const valid = ["dark", "light", "mono"] as const;
+      if (!arg) return { handled: true, output: `Current theme: ${session.config.theme ?? "dark"}` };
+      if (!valid.includes(arg as (typeof valid)[number])) {
+        return { handled: true, output: `Invalid theme "${arg}". Use: ${valid.join(" | ")}` };
+      }
+      session.config.theme = arg as (typeof valid)[number];
+      return { handled: true, setTheme: arg as (typeof valid)[number], output: `Theme set to: ${arg}` };
     }
 
     case "sandbox": {

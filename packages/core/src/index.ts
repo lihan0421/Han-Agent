@@ -26,6 +26,7 @@ export { LocalExecutor, sanitizeEnv, spawnWithGuards } from "./executor/local.js
 export type { ExecRequest, ExecResult, Executor, ExecutorName } from "./executor/port.js";
 export { buildSeatbeltProfile, SeatbeltExecutor } from "./executor/seatbelt.js";
 export type { SessionHook } from "./hooks.js";
+export { loadImageAttachment } from "./image.js";
 export { atomicWriteFile, FileLedger, sha256Text, type LedgerEntry, type StalenessCheckResult } from "./ledger.js";
 export {
   generateSessionId,

@@ -1,6 +1,6 @@
 {
   "name": "han-agent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Lightweight, production-grade personal coding agent with transparent cache-safe memory",
   "type": "module",
@@ -12,17 +12,19 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "build:tests": "tsc -b && tsc -p packages/ai/tsconfig.test.json && tsc -p packages/core/tsconfig.test.json && tsc -p packages/memory/tsconfig.test.json && tsc -p packages/mcp/tsconfig.test.json && tsc -p packages/team/tsconfig.test.json && tsc -p packages/cli/tsconfig.test.json",
+    "build:tests": "tsc -b && tsc -p packages/ai/tsconfig.test.json && tsc -p packages/tui/tsconfig.test.json && tsc -p packages/core/tsconfig.test.json && tsc -p packages/memory/tsconfig.test.json && tsc -p packages/mcp/tsconfig.test.json && tsc -p packages/team/tsconfig.test.json && tsc -p packages/bench/tsconfig.test.json && tsc -p packages/cli/tsconfig.test.json",
     "check:deps": "node scripts/check-deps.mjs",
     "test": "npm run build:tests && node --test packages/*/dist-test/*.test.js",
     "test:ai": "node --test packages/ai/dist-test/*.test.js",
+    "test:tui": "node --test packages/tui/dist-test/*.test.js",
     "test:core": "node --test packages/core/dist-test/*.test.js",
     "test:memory": "node --test packages/memory/dist-test/*.test.js",
     "test:mcp": "node --test packages/mcp/dist-test/*.test.js",
     "test:team": "node --test packages/team/dist-test/*.test.js",
+    "test:bench": "node --test packages/bench/dist-test/*.test.js",
     "test:cli": "node --test packages/cli/dist-test/*.test.js",
     "pack:release": "npm run build && node scripts/pack-release.mjs",
-    "clean": "node -e \"import('node:fs').then(fs=>{for(const p of ['packages/ai','packages/core','packages/memory','packages/mcp','packages/team','packages/cli']){fs.rmSync(p+'/dist',{recursive:true,force:true});fs.rmSync(p+'/dist-test',{recursive:true,force:true});fs.rmSync(p+'/tsconfig.tsbuildinfo',{force:true});fs.rmSync(p+'/tsconfig.test.tsbuildinfo',{force:true});}fs.rmSync('dist-release',{recursive:true,force:true});})\""
+    "clean": "node -e \"import('node:fs').then(fs=>{for(const p of ['packages/ai','packages/tui','packages/core','packages/memory','packages/mcp','packages/team','packages/bench','packages/cli']){fs.rmSync(p+'/dist',{recursive:true,force:true});fs.rmSync(p+'/dist-test',{recursive:true,force:true});fs.rmSync(p+'/tsconfig.tsbuildinfo',{force:true});fs.rmSync(p+'/tsconfig.test.tsbuildinfo',{force:true});}fs.rmSync('dist-release',{recursive:true,force:true});})\""
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

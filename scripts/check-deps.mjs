@@ -8,16 +8,20 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 /** Strict single-direction DAG rules. */
 const ALLOWED_WORKSPACE_DEPS = {
   "@han-agent/ai": [],
+  "@han-agent/tui": [],
   "@han-agent/core": ["@han-agent/ai"],
   "@han-agent/memory": ["@han-agent/ai", "@han-agent/core"],
   "@han-agent/mcp": ["@han-agent/core"],
   "@han-agent/team": ["@han-agent/ai", "@han-agent/core"],
+  "@han-agent/bench": ["@han-agent/ai", "@han-agent/core", "@han-agent/memory"],
   "@han-agent/cli": [
     "@han-agent/ai",
+    "@han-agent/tui",
     "@han-agent/core",
     "@han-agent/memory",
     "@han-agent/mcp",
     "@han-agent/team",
+    "@han-agent/bench",
   ],
 };
 

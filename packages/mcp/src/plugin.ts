@@ -38,6 +38,7 @@ export function createMcpPlugin(servers: Record<string, McpServerConfig>): McpPl
   }
 
   const mcpSearchTools: Tool = {
+    readOnly: true,
     definition: {
       name: "mcp_search_tools",
       description:

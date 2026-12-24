@@ -44,6 +44,17 @@ export function buildOpenAIResponsesPayload(req: ModelRequest): Record<string, u
             },
           ],
         });
+      } else if (block.type === "image") {
+        input.push({
+          type: "message",
+          role: "user",
+          content: [
+            {
+              type: "input_image",
+              image_url: `data:${block.mediaType};base64,${block.dataBase64}`,
+            },
+          ],
+        });
       } else if (block.type === "tool_use") {
         input.push({
           type: "function_call",

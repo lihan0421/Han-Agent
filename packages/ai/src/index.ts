@@ -8,6 +8,8 @@ export {
   ProviderError,
   type CacheBreakpoints,
   type ContentBlock,
+  type ImageBlock,
+  type ImageMediaType,
   type Message,
   type ModelRequest,
   type ModelResponse,

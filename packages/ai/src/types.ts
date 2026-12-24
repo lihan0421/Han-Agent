@@ -5,6 +5,15 @@ export interface TextBlock {
   text: string;
 }
 
+export type ImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+export interface ImageBlock {
+  type: "image";
+  mediaType: ImageMediaType;
+  dataBase64: string;
+  label?: string;
+}
+
 export interface ThinkingBlock {
   type: "thinking";
   thinking: string;
@@ -26,7 +35,7 @@ export interface ToolResultBlock {
   isError?: boolean;
 }
 
-export type ContentBlock = TextBlock | ThinkingBlock | ToolUseBlock | ToolResultBlock;
+export type ContentBlock = TextBlock | ImageBlock | ThinkingBlock | ToolUseBlock | ToolResultBlock;
 
 export interface Message {
   role: Role;

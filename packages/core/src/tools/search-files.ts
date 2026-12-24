@@ -69,6 +69,7 @@ function fallbackSearch(query: string, searchDir: string, maxResults = 150): str
 }
 
 export const searchFilesTool: Tool = {
+  readOnly: true,
   definition: {
     name: "search_files",
     description: "Search text across files in the workspace (uses ripgrep when available, Node fallback otherwise).",

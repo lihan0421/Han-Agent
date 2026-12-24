@@ -6,10 +6,12 @@
   },
   "references": [
     { "path": "../ai" },
+    { "path": "../tui" },
     { "path": "../core" },
     { "path": "../memory" },
     { "path": "../mcp" },
-    { "path": "../team" }
+    { "path": "../team" },
+    { "path": "../bench" }
   ],
   "include": ["src/**/*.ts"]
 }

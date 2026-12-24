@@ -3,6 +3,7 @@ import {
   getContextWindow,
   ProviderError,
   type ContentBlock,
+  type ImageBlock,
   type Message,
   type ModelRouter,
   type ToolUseBlock,
@@ -356,7 +357,10 @@ export class Agent {
    * Supports streaming text deltas, tool calls, loop guard, steering,
    * two-stage compaction, and reactive context_overflow rescue.
    */
-  async *runTurn(userInput: string, opts?: { runtimeNote?: string; signal?: AbortSignal }): AsyncIterable<RunEvent> {
+  async *runTurn(
+    userInput: string,
+    opts?: { runtimeNote?: string; images?: ImageBlock[]; signal?: AbortSignal }
+  ): AsyncIterable<RunEvent> {
     const prefix = await this.init();
     const turn = ++this.turnCounter;
     this.loopGuard.reset();
@@ -370,11 +374,30 @@ export class Agent {
       cwd: this.workspaceRoot,
       note: opts?.runtimeNote,
     });
+    const images = opts?.images ?? [];
     if (!this.initialGoal) this.initialGoal = userInput;
-    this.log.append({ type: "user_msg", turn, text: userInput, runtimeContext });
+    this.log.append({
+      type: "user_msg",
+      turn,
+      text: userInput,
+      runtimeContext,
+      ...(images.length > 0
+        ? {
+            images: images.map((img) => ({
+              mediaType: img.mediaType,
+              bytes: Math.floor((img.dataBase64.length * 3) / 4),
+              label: img.label,
+            })),
+          }
+        : {}),
+    });
+    const userBlocks: ContentBlock[] = [
+      { type: "text", text: `${userInput}\n\n${runtimeContext}` },
+      ...images,
+    ];
     this.workingMessages.push({
       role: "user",
-      content: [{ type: "text", text: `${userInput}\n\n${runtimeContext}` }],
+      content: userBlocks,
     });
 
     yield { type: "turn_start", turn };
@@ -500,49 +523,18 @@ export class Agent {
           break;
         }
 
-        // Execute tool calls sequentially to preserve deterministic edit order & steering boundaries.
+        // Partition tool calls into contiguous batches:
+        //  - 2+ consecutive readOnly tools run concurrently via Promise.all
+        //  - Mutating/exec tools run strictly sequentially for deterministic edit order & steering safety
         const toolResults: ContentBlock[] = [];
         let haltedByGuard = false;
 
-        for (const tu of toolUses) {
-          if (controller.signal.aborted) break;
-
-          yield { type: "tool_start", toolUseId: tu.id, name: tu.name, input: tu.input };
-          this.log.append({
-            type: "tool_call",
-            turn,
-            toolUseId: tu.id,
-            name: tu.name,
-            input: tu.input,
-          });
-
-          // Loop guard check.
-          const guard = this.loopGuard.record(tu.name, tu.input);
-          if (guard.action === "halt") {
-            yield { type: "loop_guard", action: "halt", reason: guard.pattern };
-            this.log.append({
-              type: "tool_result",
-              turn,
-              toolUseId: tu.id,
-              name: tu.name,
-              content: guard.message,
-              isError: true,
-            });
-            toolResults.push({
-              type: "tool_result",
-              toolUseId: tu.id,
-              content: guard.message,
-              isError: true,
-            });
-            yield { type: "tool_end", toolUseId: tu.id, name: tu.name, content: guard.message, isError: true };
-            haltedByGuard = true;
-            break;
-          }
-
+        const executeOne = async (tu: ToolUseBlock, guardWarn?: string) => {
           const tool = this.toolsMap.get(tu.name);
           let outContent: string;
           let isError = false;
           let spilledPath: string | undefined;
+          let planUpdated = false;
 
           if (!tool) {
             outContent = `Error: unknown tool "${tu.name}"`;
@@ -572,7 +564,7 @@ export class Agent {
               isError = Boolean(res.isError);
               spilledPath = res.spilledPath;
               if (tu.name === "update_plan" && !isError) {
-                yield { type: "plan_updated", steps: structuredClone(this.activePlan) };
+                planUpdated = true;
               }
             } catch (err) {
               outContent = `Tool error (${tu.name}): ${err instanceof Error ? err.message : String(err)}`;
@@ -580,34 +572,107 @@ export class Agent {
             }
           }
 
-          if (guard.action === "warn") {
-            yield { type: "loop_guard", action: "warn", reason: guard.pattern };
-            outContent = `${outContent}\n\n${guard.message}`;
+          if (guardWarn) {
+            outContent = `${outContent}\n\n${guardWarn}`;
+          }
+          return { outContent, isError, spilledPath, planUpdated };
+        };
+
+        let i = 0;
+        while (i < toolUses.length && !controller.signal.aborted && !haltedByGuard) {
+          const firstTool = this.toolsMap.get(toolUses[i]!.name);
+          const isReadBatch = Boolean(firstTool?.readOnly);
+
+          // Gather contiguous read-only batch (size >= 1) or single mutating tool.
+          const batch: ToolUseBlock[] = [toolUses[i]!];
+          i++;
+          if (isReadBatch) {
+            while (i < toolUses.length) {
+              const nextTool = this.toolsMap.get(toolUses[i]!.name);
+              if (!nextTool?.readOnly) break;
+              batch.push(toolUses[i]!);
+              i++;
+            }
           }
 
-          this.log.append({
-            type: "tool_result",
-            turn,
-            toolUseId: tu.id,
-            name: tu.name,
-            content: outContent,
-            isError,
-            spilledPath,
-          });
-          toolResults.push({
-            type: "tool_result",
-            toolUseId: tu.id,
-            content: outContent,
-            isError: isError || undefined,
-          });
-          yield {
-            type: "tool_end",
-            toolUseId: tu.id,
-            name: tu.name,
-            content: outContent,
-            isError,
-            spilledPath,
-          };
+          // Pre-check LoopGuard and emit tool_start in original order.
+          const runnable: Array<{ tu: ToolUseBlock; guardWarn?: string }> = [];
+          for (const tu of batch) {
+            yield { type: "tool_start", toolUseId: tu.id, name: tu.name, input: tu.input };
+            this.log.append({
+              type: "tool_call",
+              turn,
+              toolUseId: tu.id,
+              name: tu.name,
+              input: tu.input,
+            });
+            const guard = this.loopGuard.record(tu.name, tu.input);
+            if (guard.action === "halt") {
+              yield { type: "loop_guard", action: "halt", reason: guard.pattern };
+              this.log.append({
+                type: "tool_result",
+                turn,
+                toolUseId: tu.id,
+                name: tu.name,
+                content: guard.message,
+                isError: true,
+              });
+              toolResults.push({
+                type: "tool_result",
+                toolUseId: tu.id,
+                content: guard.message,
+                isError: true,
+              });
+              yield { type: "tool_end", toolUseId: tu.id, name: tu.name, content: guard.message, isError: true };
+              haltedByGuard = true;
+              break;
+            }
+            if (guard.action === "warn") {
+              yield { type: "loop_guard", action: "warn", reason: guard.pattern };
+              runnable.push({ tu, guardWarn: guard.message });
+            } else {
+              runnable.push({ tu });
+            }
+          }
+
+          if (haltedByGuard || runnable.length === 0) break;
+
+          // Execute concurrently when batch has 2+ read-only tools.
+          const outcomes =
+            runnable.length > 1
+              ? await Promise.all(runnable.map((item) => executeOne(item.tu, item.guardWarn)))
+              : [await executeOne(runnable[0]!.tu, runnable[0]!.guardWarn)];
+
+          for (let j = 0; j < runnable.length; j++) {
+            const tu = runnable[j]!.tu;
+            const out = outcomes[j]!;
+            if (out.planUpdated) {
+              yield { type: "plan_updated", steps: structuredClone(this.activePlan) };
+            }
+            this.log.append({
+              type: "tool_result",
+              turn,
+              toolUseId: tu.id,
+              name: tu.name,
+              content: out.outContent,
+              isError: out.isError,
+              spilledPath: out.spilledPath,
+            });
+            toolResults.push({
+              type: "tool_result",
+              toolUseId: tu.id,
+              content: out.outContent,
+              isError: out.isError || undefined,
+            });
+            yield {
+              type: "tool_end",
+              toolUseId: tu.id,
+              name: tu.name,
+              content: out.outContent,
+              isError: out.isError,
+              spilledPath: out.spilledPath,
+            };
+          }
         }
 
         if (toolResults.length > 0) {

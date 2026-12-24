@@ -272,4 +272,34 @@ describe("@han-agent/ai", () => {
     assert.equal(res.providerId, "backup");
     assert.ok(estimateTokens("你好世界hello") > 5);
   });
+
+  it("serializes multimodal ImageBlock across Anthropic, OpenAI Responses, and OpenAI-Compat", () => {
+    const req = {
+      model: "gpt-6.1-sol",
+      system: "s",
+      messages: [
+        {
+          role: "user" as const,
+          content: [
+            { type: "text" as const, text: "What is in this screenshot?" },
+            { type: "image" as const, mediaType: "image/png" as const, dataBase64: "AAAA", label: "err.png" },
+          ],
+        },
+      ],
+    };
+    const ant = buildAnthropicPayload(req);
+    const antContent = (ant.messages as Array<{ content: Array<Record<string, unknown>> }>)[0]!.content;
+    assert.equal(antContent[1]?.type, "image");
+    assert.deepEqual(antContent[1]?.source, { type: "base64", media_type: "image/png", data: "AAAA" });
+
+    const oai = buildOpenAIResponsesPayload(req);
+    const oaiInput = oai.input as Array<{ content: Array<Record<string, unknown>> }>;
+    assert.equal(oaiInput[1]?.content[0]?.type, "input_image");
+    assert.equal(oaiInput[1]?.content[0]?.image_url, "data:image/png;base64,AAAA");
+
+    const compat = buildOpenAICompatPayload(req);
+    const compatContent = (compat.messages as Array<{ content: Array<Record<string, unknown>> }>)[1]!.content;
+    assert.equal(compatContent[1]?.type, "image_url");
+    assert.deepEqual(compatContent[1]?.image_url, { url: "data:image/png;base64,AAAA" });
+  });
 });

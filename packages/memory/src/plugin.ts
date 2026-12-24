@@ -54,6 +54,7 @@ export function createMemoryPlugin(opts: MemoryPluginOptions): MemoryPlugin {
   };
 
   const skillReadTool: Tool = {
+    readOnly: true,
     definition: {
       name: "skill_read",
       description: "Load the full unpaginated SKILL.md instructions for a named skill.",
@@ -83,6 +84,7 @@ export function createMemoryPlugin(opts: MemoryPluginOptions): MemoryPlugin {
   };
 
   const sessionSearchTool: Tool = {
+    readOnly: true,
     definition: {
       name: "session_search",
       description: "Search past conversations and tool outputs using local SQLite FTS5 full-text recall.",

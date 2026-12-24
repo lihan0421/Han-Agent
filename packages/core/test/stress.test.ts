@@ -7,6 +7,7 @@ import { MockProvider, ModelRouter, type ModelRequest, type Provider, type Strea
 import {
   Agent,
   findFilesTool,
+  loadImageAttachment,
   LocalExecutor,
   PermissionGate,
   readFileTool,
@@ -226,5 +227,55 @@ describe("@han-agent/core stress & security", () => {
     assert.equal(res.afterTokens, res.beforeTokens);
     assert.equal(res.compactedMessages.length, shortMsgs.length);
     assert.equal(auxMock.requests.length, 0);
+  });
+
+  it("executes consecutive readOnly tools concurrently in original order and loads images cleanly", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const slowReadTool = {
+      readOnly: true,
+      definition: { name: "slow_ro", description: "slow read", inputSchema: { type: "object" } },
+      async execute(input: Record<string, unknown>) {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 40));
+        active--;
+        return { content: `RESULT_${String(input.id)}` };
+      },
+    };
+    const mock = new MockProvider([
+      {
+        type: "response",
+        toolCalls: [
+          { id: "c1", name: "slow_ro", input: { id: "1" } },
+          { id: "c2", name: "slow_ro", input: { id: "2" } },
+          { id: "c3", name: "slow_ro", input: { id: "3" } },
+        ],
+      },
+      { type: "response", text: "All 3 done" },
+    ]);
+    const agent = new Agent({
+      workspaceRoot: ws,
+      hanHome,
+      router: new ModelRouter({ main: { provider: mock, model: "mock-model" } }),
+      log: new SessionLog("par-ro", hanHome),
+      policy: new PermissionGate({ workspaceRoot: ws, mode: "auto-workspace" }),
+      executor: new LocalExecutor(),
+      extraTools: [slowReadTool],
+    });
+    const events = [];
+    for await (const ev of agent.runTurn("Run 3 reads")) events.push(ev);
+    assert.ok(maxActive >= 2, `Expected concurrent execution (maxActive=${maxActive})`);
+    const ends = events.filter((e) => e.type === "tool_end").map((e) => e.content);
+    assert.deepEqual(ends, ["RESULT_1", "RESULT_2", "RESULT_3"]);
+
+    // Verify loadImageAttachment
+    const pngPath = path.join(ws, "sample.png");
+    fs.writeFileSync(pngPath, Buffer.from([137, 80, 78, 71]));
+    const img = loadImageAttachment("sample.png", ws);
+    assert.equal(img.type, "image");
+    assert.equal(img.mediaType, "image/png");
+    assert.equal(img.label, "sample.png");
+    assert.throws(() => loadImageAttachment("bad.bmp", ws));
   });
 });
