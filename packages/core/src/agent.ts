@@ -7,12 +7,13 @@ import {
   type ModelRouter,
   type ToolUseBlock,
 } from "@han-agent/ai";
+import { AsyncEventQueue } from "./async-queue.js";
 import { microCompact, semanticCompact } from "./compactor.js";
 import type { FrozenPrefix, PlanStep, RunEvent, SessionState } from "./events.js";
 import type { Executor } from "./executor/port.js";
 import type { SessionHook } from "./hooks.js";
 import { FileLedger } from "./ledger.js";
-import { getHanHome, SessionLog } from "./log.js";
+import { generateSessionId, getHanHome, SessionLog } from "./log.js";
 import { LoopGuard } from "./loop-guard.js";
 import type { PermissionGate } from "./policy.js";
 import { BASE_SYSTEM_PROMPT, buildFrozenPrefix, formatRuntimeContext } from "./prompt.js";
@@ -178,6 +179,55 @@ export class Agent {
     return this.ledger.undoLastTurn();
   }
 
+  /**
+   * Manually trigger Stage 1 + Stage 2 context compaction on demand (e.g. via /compact).
+   */
+  async compactNow(signal?: AbortSignal): Promise<{ beforeTokens: number; afterTokens: number; stage: 1 | 2 }> {
+    const prefix = await this.init();
+    const beforeTokens = estimateMessagesTokens(prefix.system, this.workingMessages, prefix.tools);
+    const mc = microCompact(prefix.system, prefix.tools, this.workingMessages);
+    if (mc.compressedCount > 0) {
+      this.workingMessages = mc.messages;
+    }
+    if (this.workingMessages.length <= 2) {
+      return {
+        beforeTokens,
+        afterTokens: estimateMessagesTokens(prefix.system, this.workingMessages, prefix.tools),
+        stage: 1,
+      };
+    }
+    const sc = await semanticCompact(this.router, prefix.system, prefix.tools, this.workingMessages, {
+      initialGoal: this.initialGoal,
+      activePlan: this.activePlan,
+      signal,
+    });
+    this.workingMessages = sc.compactedMessages;
+    this.log.append({
+      type: "compaction",
+      turn: this.turnCounter,
+      stage: 2,
+      summary: sc.summary,
+      replacedCount: sc.replacedCount,
+      retainedTailCount: sc.retainedTailCount,
+      preservedPlan: structuredClone(this.activePlan),
+      usage: sc.usage,
+    });
+    return { beforeTokens, afterTokens: sc.afterTokens, stage: 2 };
+  }
+
+  /**
+   * Fork the current append-only JSONL session log into a brand new session ID
+   * for safe exploratory branching.
+   */
+  forkSession(newSessionId = generateSessionId()): SessionLog {
+    const forked = new SessionLog(newSessionId, this.hanHome);
+    for (const ev of this.log.getEvents()) {
+      const { id: _id, ts: _ts, ...rest } = ev;
+      forked.append(rest as Parameters<SessionLog["append"]>[0]);
+    }
+    return forked;
+  }
+
   getState(): SessionState {
     return this.log.getState();
   }
@@ -338,33 +388,54 @@ export class Agent {
           yield ev;
         }
 
-        // Stream model response with retry + reactive context_overflow rescue.
-        const queuedDeltas: RunEvent[] = [];
-        let genResult;
-        try {
-          genResult = await this.router.generate(
+        // Stream model response in REAL TIME using AsyncEventQueue (zero buffering).
+        const queue = new AsyncEventQueue<RunEvent>();
+        let genResult: Awaited<ReturnType<ModelRouter["generate"]>> | undefined;
+        let genError: unknown = null;
+        const promptCacheKey = `${this.log.sessionId}:${prefix.prefixHash.slice(0, 12)}`;
+
+        const genPromise = this.router
+          .generate(
             "main",
             {
               system: prefix.system,
               tools: prefix.tools,
               messages: this.workingMessages,
               cacheBreakpoints: { system: true, tools: true, recentMessages: 2 },
+              promptCacheKey,
             },
             {
               signal: controller.signal,
               onDelta: (delta) => {
                 if (delta.type === "text_delta") {
-                  queuedDeltas.push({ type: "text_delta", text: delta.text });
+                  queue.push({ type: "text_delta", text: delta.text });
                 } else if (delta.type === "thinking_delta") {
-                  queuedDeltas.push({ type: "thinking_delta", thinking: delta.thinking });
+                  queue.push({ type: "thinking_delta", thinking: delta.thinking });
                 }
               },
               onRetry: (attempt, err, delayMs) => {
-                queuedDeltas.push({ type: "retry", attempt, code: err.code, delayMs });
+                queue.push({ type: "retry", attempt, code: err.code, delayMs });
               },
             }
+          )
+          .then(
+            (res) => {
+              genResult = res;
+              queue.close();
+            },
+            (err) => {
+              genError = err;
+              queue.close();
+            }
           );
-        } catch (err) {
+
+        for await (const liveEv of queue) {
+          yield liveEv;
+        }
+        await genPromise;
+
+        if (genError !== null || !genResult) {
+          const err = genError;
           if (err instanceof ProviderError && err.code === "context_overflow" && !overflowRescued) {
             overflowRescued = true;
             yield { type: "warning", message: "Context overflow from provider — running emergency Stage 2 compaction and retrying." };
@@ -386,8 +457,6 @@ export class Agent {
           };
           break;
         }
-
-        for (const ev of queuedDeltas) yield ev;
 
         this.log.append({
           type: "assistant_msg",

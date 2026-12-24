@@ -35,7 +35,21 @@ export interface PermissionDecision {
   reason: string;
 }
 
-export type ApprovalCallback = (req: PermissionRequest & { reason: string }) => Promise<boolean>;
+export type ApprovalDecision = "allow-once" | "allow-session" | "deny";
+export type ApprovalCallback = (req: PermissionRequest & { reason: string }) => Promise<boolean | ApprovalDecision>;
+
+export function approvalKeyForRequest(req: PermissionRequest): string {
+  if (req.action === "exec" && req.command) {
+    // Allow session approval by normalized first token/subcommand prefix.
+    const tokens = req.command.trim().split(/\s+/);
+    const prefix = tokens[0] === "git" || tokens[0] === "npm" || tokens[0] === "node"
+      ? tokens.slice(0, 2).join(" ")
+      : tokens[0] ?? req.command.trim();
+    return `exec:${prefix}`;
+  }
+  if (req.action === "write") return `write:${req.toolName}`;
+  return `${req.action}:${req.toolName}`;
+}
 
 export const DEFAULT_EXEC_RULES: ExecPolicyRule[] = [
   // Catastrophic / irreversible commands -> deny outright.
@@ -106,6 +120,7 @@ export class PermissionGate {
   private readonly rules: Array<{ re: RegExp; action: PolicyAction; reason?: string }>;
   private readonly extraProtected: string[];
   private readonly approve?: ApprovalCallback;
+  private readonly sessionApprovals = new Set<string>();
 
   constructor(opts: {
     workspaceRoot: string;
@@ -258,17 +273,41 @@ export class PermissionGate {
     };
   }
 
+  allowForSession(key: string): void {
+    this.sessionApprovals.add(key);
+  }
+
+  clearSessionApprovals(): void {
+    this.sessionApprovals.clear();
+  }
+
+  getSessionApprovals(): string[] {
+    return [...this.sessionApprovals].sort();
+  }
+
   async check(req: PermissionRequest): Promise<{ allowed: boolean; reason: string }> {
     const decision = this.evaluate(req);
     if (decision.allowed) return { allowed: true, reason: decision.reason };
+    // NEVER allow session approvals to override hard-guards or explicit execpolicy deny rules.
     if (!decision.requiresApproval) return { allowed: false, reason: decision.reason };
+
+    const key = approvalKeyForRequest(req);
+    if (this.sessionApprovals.has(key)) {
+      return { allowed: true, reason: `Allowed for session (${key})` };
+    }
+
     if (!this.approve) {
       return {
         allowed: false,
         reason: `${decision.reason} (no interactive approval handler available)`,
       };
     }
-    const approved = await this.approve({ ...req, reason: decision.reason });
+    const rawResp = await this.approve({ ...req, reason: decision.reason });
+    if (rawResp === "allow-session") {
+      this.sessionApprovals.add(key);
+      return { allowed: true, reason: `Approved for session (${key})` };
+    }
+    const approved = rawResp === true || rawResp === "allow-once";
     return {
       allowed: approved,
       reason: approved ? "Approved by user" : `Denied by user: ${decision.reason}`,

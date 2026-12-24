@@ -1,4 +1,5 @@
 export { Agent, type AgentConfig, type InspectSnapshot } from "./agent.js";
+export { AsyncEventQueue } from "./async-queue.js";
 export {
   findSafeSplitIndex,
   microCompact,
@@ -37,11 +38,13 @@ export {
 } from "./log.js";
 export { LoopGuard, type LoopGuardResult } from "./loop-guard.js";
 export {
+  approvalKeyForRequest,
   DEFAULT_EXEC_RULES,
   isInsideDir,
   loadPolicyFile,
   PermissionGate,
   type ApprovalCallback,
+  type ApprovalDecision,
   type ExecPolicyRule,
   type PermissionDecision,
   type PermissionMode,
@@ -60,6 +63,7 @@ export { spillToolOutput, type SpillOptions, type SpillResult } from "./spill.js
 export {
   applySingleEdit,
   createBuiltinTools,
+  findFilesTool,
   patchFileTool,
   readFileTool,
   runCommandTool,

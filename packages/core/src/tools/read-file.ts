@@ -39,6 +39,24 @@ export const readFileTool: Tool = {
       return { content: `Directory ${rawPath} (${entries.length} entries):\n${entries.join("\n")}` };
     }
 
+    // Binary file guard: inspect up to first 4KB for NUL bytes.
+    const fd = fs.openSync(absPath, "r");
+    try {
+      const probeLen = Math.min(4096, stat.size);
+      if (probeLen > 0) {
+        const probe = Buffer.allocUnsafe(probeLen);
+        fs.readSync(fd, probe, 0, probeLen, 0);
+        if (probe.includes(0)) {
+          return {
+            content: `Error: "${rawPath}" appears to be a binary file (${stat.size} bytes) and cannot be read as UTF-8 text.`,
+            isError: true,
+          };
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+
     const fullContent = fs.readFileSync(absPath, "utf8");
     // Record full file hash in staleness ledger so patch_file/write_file can detect external changes.
     ctx.ledger.recordRead(absPath, fullContent, ctx.turn);

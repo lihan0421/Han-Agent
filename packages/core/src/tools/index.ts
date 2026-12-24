@@ -1,3 +1,4 @@
+import { findFilesTool } from "./find-files.js";
 import { applySingleEdit, patchFileTool } from "./patch-file.js";
 import { readFileTool } from "./read-file.js";
 import { runCommandTool } from "./run-command.js";
@@ -13,6 +14,7 @@ export function createBuiltinTools(): Tool[] {
     patchFileTool,
     writeFileTool,
     searchFilesTool,
+    findFilesTool,
     runCommandTool,
     undoEditTool,
     updatePlanTool,
@@ -21,6 +23,7 @@ export function createBuiltinTools(): Tool[] {
 
 export {
   applySingleEdit,
+  findFilesTool,
   patchFileTool,
   readFileTool,
   runCommandTool,

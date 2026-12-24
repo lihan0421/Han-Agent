@@ -76,6 +76,7 @@ export function buildOpenAIResponsesPayload(req: ModelRequest): Record<string, u
     input,
   };
   if (req.maxTokens !== undefined) payload.max_output_tokens = req.maxTokens;
+  if (req.promptCacheKey) payload.prompt_cache_key = req.promptCacheKey;
   if (tools.length > 0) payload.tools = tools;
   if (req.temperature !== undefined) payload.temperature = req.temperature;
   return payload;

@@ -32,6 +32,7 @@ export {
   getContextWindow,
   lookupPricing,
   MODEL_CATALOG,
+  registerModelPricing,
   type ModelPricing,
 } from "./pricing.js";
 export { defaultSleep, withRetry, type RetryOptions } from "./retry.js";

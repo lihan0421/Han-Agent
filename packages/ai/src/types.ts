@@ -82,6 +82,8 @@ export interface ModelRequest {
   maxTokens?: number;
   temperature?: number;
   cacheBreakpoints?: CacheBreakpoints;
+  /** Optional cache routing key (e.g., OpenAI Responses prompt_cache_key). */
+  promptCacheKey?: string;
 }
 
 export type StopReason = "end_turn" | "tool_use" | "max_tokens" | "stop_sequence" | "error";

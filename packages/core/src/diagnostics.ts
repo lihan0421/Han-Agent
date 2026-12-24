@@ -57,6 +57,19 @@ export async function runPostEditDiagnostics(
     return { ok: res.ok, checker: "node --check", output: res.ok ? undefined : res.output };
   }
 
+  if (ext === ".ts" || ext === ".mts") {
+    const res = await runExecFile(process.execPath, ["--check", filePath], workspaceRoot, timeoutMs);
+    // Older Node 22 minors without native TS type-stripping report unknown file extension; treat gracefully as unsupported.
+    if (
+      !res.ok &&
+      (res.output.includes("ERR_UNKNOWN_FILE_EXTENSION") ||
+        res.output.includes("Unknown file extension"))
+    ) {
+      return null;
+    }
+    return { ok: res.ok, checker: "node --check (ts)", output: res.ok ? undefined : res.output };
+  }
+
   if (ext === ".py") {
     const res = await runExecFile("python3", ["-m", "py_compile", filePath], workspaceRoot, timeoutMs);
     return { ok: res.ok, checker: "py_compile", output: res.ok ? undefined : res.output };

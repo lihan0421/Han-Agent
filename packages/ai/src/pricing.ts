@@ -11,6 +11,22 @@ export interface ModelPricing {
 }
 
 export const MODEL_CATALOG: Record<string, ModelPricing> = {
+  "claude-opus-4-6": {
+    contextWindow: 200_000,
+    maxOutputTokens: 32_768,
+    inputPerMillion: 15.0,
+    outputPerMillion: 75.0,
+    cacheReadPerMillion: 1.5,
+    cacheWritePerMillion: 18.75,
+  },
+  "claude-sonnet-4-6": {
+    contextWindow: 200_000,
+    maxOutputTokens: 16_384,
+    inputPerMillion: 3.0,
+    outputPerMillion: 15.0,
+    cacheReadPerMillion: 0.3,
+    cacheWritePerMillion: 3.75,
+  },
   "claude-sonnet-4-5": {
     contextWindow: 200_000,
     maxOutputTokens: 16_384,
@@ -59,6 +75,30 @@ export const MODEL_CATALOG: Record<string, ModelPricing> = {
     cacheReadPerMillion: 0.1,
     cacheWritePerMillion: 0.4,
   },
+  "gpt-6.1-sol": {
+    contextWindow: 400_000,
+    maxOutputTokens: 32_768,
+    inputPerMillion: 2.5,
+    outputPerMillion: 15.0,
+    cacheReadPerMillion: 0.25,
+    cacheWritePerMillion: 2.5,
+  },
+  "gpt-5.4": {
+    contextWindow: 400_000,
+    maxOutputTokens: 32_768,
+    inputPerMillion: 2.5,
+    outputPerMillion: 15.0,
+    cacheReadPerMillion: 0.25,
+    cacheWritePerMillion: 2.5,
+  },
+  "gpt-5.3-codex": {
+    contextWindow: 400_000,
+    maxOutputTokens: 32_768,
+    inputPerMillion: 1.75,
+    outputPerMillion: 14.0,
+    cacheReadPerMillion: 0.175,
+    cacheWritePerMillion: 1.75,
+  },
   "gpt-5": {
     contextWindow: 400_000,
     maxOutputTokens: 32_768,
@@ -91,6 +131,22 @@ export const MODEL_CATALOG: Record<string, ModelPricing> = {
     cacheReadPerMillion: 0.14,
     cacheWritePerMillion: 0.55,
   },
+  "gemini-2.5-pro": {
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    inputPerMillion: 1.25,
+    outputPerMillion: 10.0,
+    cacheReadPerMillion: 0.3125,
+    cacheWritePerMillion: 1.25,
+  },
+  "gemini-2.5-flash": {
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    inputPerMillion: 0.3,
+    outputPerMillion: 2.5,
+    cacheReadPerMillion: 0.075,
+    cacheWritePerMillion: 0.3,
+  },
   "qwen-max": {
     contextWindow: 128_000,
     maxOutputTokens: 8_192,
@@ -117,6 +173,10 @@ const DEFAULT_PRICING: ModelPricing = {
   cacheReadPerMillion: 0,
   cacheWritePerMillion: 0,
 };
+
+export function registerModelPricing(model: string, pricing: ModelPricing): void {
+  MODEL_CATALOG[model.toLowerCase()] = pricing;
+}
 
 export function lookupPricing(model: string): ModelPricing {
   const normalized = model.toLowerCase();
