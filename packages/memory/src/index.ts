@@ -1,5 +1,6 @@
 export {
   distillSession,
+  maybeRunScheduledCurator,
   runCuratorPass,
   type CuratorPassResult,
   type DistillationResult,

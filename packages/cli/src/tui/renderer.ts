@@ -9,6 +9,7 @@ function ansi(code: string, text: string): string {
 export const c = {
   dim: (s: string) => ansi("2", s),
   bold: (s: string) => ansi("1", s),
+  italic: (s: string) => ansi("3", s),
   green: (s: string) => ansi("32", s),
   red: (s: string) => ansi("31", s),
   yellow: (s: string) => ansi("33", s),
@@ -27,6 +28,48 @@ export function colorizeDiff(diff: string): string {
       return c.dim(line);
     })
     .join("\n");
+}
+
+function formatInlineMarkdown(line: string): string {
+  // Inline code spans first to avoid styling inside backticks.
+  const parts = line.split(/(`[^`]+`)/g);
+  return parts
+    .map((part) => {
+      if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+        return c.cyan(part.slice(1, -1));
+      }
+      return part.replace(/\*\*([^*]+)\*\*/g, (_m, inner: string) => c.bold(inner));
+    })
+    .join("");
+}
+
+/**
+ * Lightweight zero-dependency ANSI Markdown block formatter for terminal display.
+ */
+export function formatMarkdownBlock(text: string): string {
+  if (!text) return "";
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let inCode = false;
+
+  for (const line of lines) {
+    if (line.trimStart().startsWith("```")) {
+      inCode = !inCode;
+      out.push(c.dim(inCode ? `┌─ ${line.trim().slice(3) || "code"}` : "└─"));
+      continue;
+    }
+    if (inCode) {
+      out.push(`${c.dim("│")} ${c.cyan(line)}`);
+      continue;
+    }
+    const headingMatch = line.match(/^(#{1,4})\s+(.*)$/);
+    if (headingMatch) {
+      out.push(c.bold(c.cyan(headingMatch[2] ?? "")));
+      continue;
+    }
+    out.push(formatInlineMarkdown(line));
+  }
+  return out.join("\n");
 }
 
 export function renderPlanBar(steps: PlanStep[]): string {

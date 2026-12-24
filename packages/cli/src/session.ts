@@ -18,7 +18,15 @@ import {
   SessionLog,
   type ApprovalCallback,
 } from "@han-agent/core";
-import { createMemoryPlugin, type MemoryPlugin } from "@han-agent/memory";
+import {
+  appendMemory,
+  createMemoryPlugin,
+  distillSession,
+  maybeRunScheduledCurator,
+  saveSkill,
+  type DistillationResult,
+  type MemoryPlugin,
+} from "@han-agent/memory";
 import type { HanConfig, ProviderKind } from "./config.js";
 
 function buildProvider(
@@ -65,6 +73,7 @@ export class HanSession {
   readonly config: HanConfig;
   readonly workspaceRoot: string;
   readonly tempCleanupDir?: string;
+  readonly scheduledCuratorArchived: Array<{ name: string; scope: "global" | "project"; archivePath: string }>;
 
   private constructor(params: {
     agent: Agent;
@@ -73,6 +82,7 @@ export class HanSession {
     config: HanConfig;
     workspaceRoot: string;
     tempCleanupDir?: string;
+    scheduledCuratorArchived?: Array<{ name: string; scope: "global" | "project"; archivePath: string }>;
   }) {
     this.agent = params.agent;
     this.memory = params.memory;
@@ -80,6 +90,7 @@ export class HanSession {
     this.config = params.config;
     this.workspaceRoot = params.workspaceRoot;
     this.tempCleanupDir = params.tempCleanupDir;
+    this.scheduledCuratorArchived = params.scheduledCuratorArchived ?? [];
   }
 
   static async create(opts: HanSessionOptions): Promise<HanSession> {
@@ -141,13 +152,59 @@ export class HanSession {
     });
     await agent.init();
 
+    let archived: Array<{ name: string; scope: "global" | "project"; archivePath: string }> = [];
+    try {
+      const curatorRes = maybeRunScheduledCurator({
+        store: memory.store,
+        workspaceRoot: opts.workspaceRoot,
+        hanHome: opts.config.hanHome,
+      });
+      if (curatorRes && curatorRes.archived.length > 0) {
+        archived = curatorRes.archived;
+      }
+    } catch {
+      // Curator is best-effort and never blocks startup.
+    }
+
     return new HanSession({
       agent,
       memory,
       log,
       config: opts.config,
       workspaceRoot: opts.workspaceRoot,
+      scheduledCuratorArchived: archived,
     });
+  }
+
+  async distill(opts?: { minSuccessfulTools?: number }): Promise<DistillationResult> {
+    return distillSession(this.agent.router, this.agent.getState(), opts);
+  }
+
+  applyProposals(proposals: DistillationResult): { savedMemories: number; savedSkills: number } {
+    let savedMemories = 0;
+    let savedSkills = 0;
+    for (const m of proposals.memories) {
+      const res = appendMemory({
+        scope: m.scope,
+        section: m.section,
+        content: m.content,
+        workspaceRoot: this.workspaceRoot,
+        hanHome: this.config.hanHome,
+      });
+      if (res.saved) savedMemories++;
+    }
+    for (const s of proposals.skills) {
+      const res = saveSkill({
+        name: s.name,
+        description: s.description,
+        body: s.body,
+        scope: s.scope,
+        workspaceRoot: this.workspaceRoot,
+        hanHome: this.config.hanHome,
+      });
+      if (res.saved) savedSkills++;
+    }
+    return { savedMemories, savedSkills };
   }
 
   /**

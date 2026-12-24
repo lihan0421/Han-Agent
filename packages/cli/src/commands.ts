@@ -1,5 +1,14 @@
+import { execFileSync } from "node:child_process";
 import { listSessionIds, type PermissionMode, type SandboxMode } from "@han-agent/core";
-import { listArchivedSkills, loadMemoryFiles, scanSkills } from "@han-agent/memory";
+import {
+  archiveSkill,
+  listArchivedSkills,
+  loadMemoryFiles,
+  readSkillFull,
+  restoreSkill,
+  runCuratorPass,
+  scanSkills,
+} from "@han-agent/memory";
 import type { HanSession } from "./session.js";
 
 export interface CommandResult {
@@ -28,6 +37,8 @@ export async function handleSlashCommand(rawLine: string, session: HanSession): 
 
   const [cmd = "", ...rest] = line.slice(1).split(/\s+/);
   const arg = rest.join(" ").trim();
+  const [sub = "", ...subRest] = rest;
+  const subArg = subRest.join(" ").trim();
 
   switch (cmd.toLowerCase()) {
     case "help":
@@ -35,17 +46,20 @@ export async function handleSlashCommand(rawLine: string, session: HanSession): 
         handled: true,
         output: [
           "Commands:",
-          "  /inspect         Show frozen prompt prefix hash, sections, tools & token usage",
-          "  /cost            Show main/aux token breakdown, cache hit rate & USD cost",
-          "  /plan            Show active multi-step task plan",
-          "  /memory          List loaded USER.md / AGENTS.md / CLAUDE.md / MEMORY.md files",
-          "  /skills          List active and archived SKILL.md entries",
-          "  /undo            Atomically revert the last edited turn",
-          "  /mode <m>        Switch permission mode (read-only | ask-on-write | auto-workspace)",
-          "  /sandbox <s>     Show sandbox mode (off | auto | seatbelt | bwrap)",
-          "  /resume [id]     List recent sessions or switch to a session ID",
-          "  /clear           Clear screen",
-          "  /exit | /quit    End session cleanly",
+          "  /inspect                  Show frozen prompt prefix hash, sections, tools & token usage",
+          "  /cost                     Show main/aux token breakdown, cache hit rate & USD cost",
+          "  /plan                     Show active multi-step task plan",
+          "  /compact                  Run Stage 1 + Stage 2 context compaction immediately",
+          "  /fork                     Fork current JSONL session into a new branch",
+          "  /diff                     Show git status and diff summary in workspace",
+          "  /memory [show|search <q>|reindex|distill]",
+          "  /skills [list|show <n>|archive <n>|restore <n>|curate]",
+          "  /undo                     Atomically revert the last edited turn",
+          "  /mode <m>                 Switch permission mode (read-only | ask-on-write | auto-workspace)",
+          "  /sandbox <s>              Show sandbox mode (off | auto | seatbelt | bwrap)",
+          "  /resume [id]              List recent sessions or switch to a session ID",
+          "  /clear                    Clear screen",
+          "  /exit | /quit             End session cleanly",
         ].join("\n"),
       };
 
@@ -80,9 +94,84 @@ export async function handleSlashCommand(rawLine: string, session: HanSession): 
       };
     }
 
+    case "compact": {
+      const res = await session.agent.compactNow();
+      return {
+        handled: true,
+        output: `Compacted (stage ${res.stage}): ${res.beforeTokens} → ${res.afterTokens} tokens.`,
+      };
+    }
+
+    case "fork": {
+      const forked = session.agent.forkSession();
+      return {
+        handled: true,
+        switchSessionId: forked.sessionId,
+        output: `Forked session into ${forked.sessionId}`,
+      };
+    }
+
+    case "diff": {
+      try {
+        const status = execFileSync("git", ["status", "-s"], {
+          cwd: session.workspaceRoot,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        const stat = execFileSync("git", ["diff", "--stat"], {
+          cwd: session.workspaceRoot,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        if (!status && !stat) return { handled: true, output: "Working tree clean." };
+        return {
+          handled: true,
+          output: [status ? `Status:\n${status}` : "", stat ? `Diff stat:\n${stat}` : ""].filter(Boolean).join("\n\n"),
+        };
+      } catch {
+        return { handled: true, output: "Not a git repository (or git unavailable)." };
+      }
+    }
+
     case "memory": {
+      const action = sub.toLowerCase() || "show";
+      if (action === "search") {
+        if (!subArg) return { handled: true, output: "Usage: /memory search <query>" };
+        const hits = session.memory.store.search(subArg, {
+          workspaceRoot: session.workspaceRoot,
+          limit: 8,
+        });
+        if (hits.length === 0) return { handled: true, output: `No memory matches for "${subArg}".` };
+        return {
+          handled: true,
+          output: hits.map((h) => `- [${h.ts.slice(0, 10)} | ${h.sessionId}] ${h.snippet}`).join("\n"),
+        };
+      }
+      if (action === "reindex") {
+        const stats = session.memory.store.rebuildFromJsonl(session.config.hanHome);
+        return {
+          handled: true,
+          output: `Rebuilt FTS5 index: ${stats.sessions} session(s), ${stats.eventsIndexed} event(s).`,
+        };
+      }
+      if (action === "distill") {
+        const proposals = await session.distill({ minSuccessfulTools: 1 });
+        if (proposals.memories.length === 0 && proposals.skills.length === 0) {
+          return {
+            handled: true,
+            output: `No durable memory/skill proposals extracted (blocked=${proposals.blockedCount}).`,
+          };
+        }
+        const applied = session.applyProposals(proposals);
+        return {
+          handled: true,
+          output: `Distilled & saved ${applied.savedMemories} memory note(s), ${applied.savedSkills} skill(s) (blocked=${proposals.blockedCount}). Takes effect next session.`,
+        };
+      }
       const files = loadMemoryFiles(session.workspaceRoot, session.config.hanHome);
-      if (files.length === 0) return { handled: true, output: "No memory files loaded (USER.md / AGENTS.md / CLAUDE.md / .han/MEMORY.md)." };
+      if (files.length === 0) {
+        return { handled: true, output: "No memory files loaded (USER.md / AGENTS.md / CLAUDE.md / .han/MEMORY.md)." };
+      }
       return {
         handled: true,
         output: files
@@ -94,6 +183,38 @@ export async function handleSlashCommand(rawLine: string, session: HanSession): 
     }
 
     case "skills": {
+      const action = sub.toLowerCase() || "list";
+      if (action === "show") {
+        if (!subArg) return { handled: true, output: "Usage: /skills show <name>" };
+        const doc = readSkillFull(subArg, session.workspaceRoot, session.config.hanHome);
+        if (!doc) return { handled: true, output: `Skill "${subArg}" not found.` };
+        return { handled: true, output: `# ${doc.name} [${doc.scope}]\n${doc.body}` };
+      }
+      if (action === "archive") {
+        if (!subArg) return { handled: true, output: "Usage: /skills archive <name>" };
+        const p = archiveSkill(subArg, "project", session.workspaceRoot, session.config.hanHome);
+        if (p.archived) return { handled: true, output: p.reason };
+        const g = archiveSkill(subArg, "global", session.workspaceRoot, session.config.hanHome);
+        return { handled: true, output: g.reason };
+      }
+      if (action === "restore") {
+        if (!subArg) return { handled: true, output: "Usage: /skills restore <name>" };
+        const p = restoreSkill(subArg, "project", session.workspaceRoot, session.config.hanHome);
+        if (p.restored) return { handled: true, output: p.reason };
+        const g = restoreSkill(subArg, "global", session.workspaceRoot, session.config.hanHome);
+        return { handled: true, output: g.reason };
+      }
+      if (action === "curate") {
+        const res = runCuratorPass({
+          store: session.memory.store,
+          workspaceRoot: session.workspaceRoot,
+          hanHome: session.config.hanHome,
+        });
+        return {
+          handled: true,
+          output: `Curator checked ${res.checkedCount} skill(s); archived ${res.archived.length}${res.archived.length ? `: ${res.archived.map((s) => s.name).join(", ")}` : "."}`,
+        };
+      }
       const active = scanSkills(session.workspaceRoot, session.config.hanHome);
       const archived = listArchivedSkills(session.workspaceRoot, session.config.hanHome);
       const lines = ["Active skills:"];

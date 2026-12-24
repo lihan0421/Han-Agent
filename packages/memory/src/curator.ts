@@ -156,3 +156,39 @@ export function runCuratorPass(opts: {
   opts.store.setMeta("last_curator_run", new Date(nowMs).toISOString());
   return { archived, checkedCount: skills.length };
 }
+
+/**
+ * Automatically run the Curator pass when more than `intervalDays` (default 7)
+ * have elapsed since the previous run (or on first run when skills exist).
+ */
+export function maybeRunScheduledCurator(opts: {
+  store: MemoryStore;
+  workspaceRoot: string;
+  hanHome?: string;
+  intervalDays?: number;
+  maxIdleDays?: number;
+  nowMs?: number;
+}): CuratorPassResult | null {
+  const hanHome = opts.hanHome ?? getHanHome();
+  const nowMs = opts.nowMs ?? Date.now();
+  const intervalMs = (opts.intervalDays ?? 7) * 24 * 60 * 60 * 1000;
+  const lastRunRaw = opts.store.getMeta("last_curator_run");
+  if (lastRunRaw) {
+    const lastMs = Date.parse(lastRunRaw);
+    if (Number.isFinite(lastMs) && nowMs - lastMs < intervalMs) {
+      return null;
+    }
+  }
+  const skills = scanSkills(opts.workspaceRoot, hanHome);
+  if (skills.length === 0) {
+    opts.store.setMeta("last_curator_run", new Date(nowMs).toISOString());
+    return null;
+  }
+  return runCuratorPass({
+    store: opts.store,
+    workspaceRoot: opts.workspaceRoot,
+    hanHome,
+    maxIdleDays: opts.maxIdleDays ?? 30,
+    nowMs,
+  });
+}

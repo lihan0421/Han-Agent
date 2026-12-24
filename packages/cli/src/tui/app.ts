@@ -1,10 +1,18 @@
 import readline from "node:readline";
-import type { PermissionRequest, RunEvent } from "@han-agent/core";
+import type { ApprovalDecision, PermissionRequest, RunEvent } from "@han-agent/core";
 import { handleSlashCommand } from "../commands.js";
-import type { HanSession } from "../session.js";
-import { c, colorizeDiff, renderHud, renderPlanBar } from "./renderer.js";
+import { HanSession } from "../session.js";
+import { c, colorizeDiff, formatMarkdownBlock, renderHud, renderPlanBar } from "./renderer.js";
 
-export async function runInteractiveTui(session: HanSession): Promise<void> {
+/**
+ * Interactive zero-dependency ANSI TUI with:
+ *  - Real concurrent readline loop for LIVE mid-run steering
+ *  - [y] once / [a] allow in session / [n] deny approvals with colored unified diff
+ *  - Live /resume and /fork session switching
+ *  - Optional end-of-session distillation prompt
+ */
+export async function runInteractiveTui(initialSession: HanSession): Promise<void> {
+  let session = initialSession;
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -12,31 +20,48 @@ export async function runInteractiveTui(session: HanSession): Promise<void> {
   });
 
   let running = false;
+  let pendingPromptResolve: ((line: string) => void) | null = null;
+  let exiting = false;
 
-  const askApproval = async (req: PermissionRequest & { reason: string }): Promise<boolean> => {
+  const askLine = (promptText: string): Promise<string> => {
+    process.stdout.write(promptText);
+    return new Promise((resolve) => {
+      pendingPromptResolve = resolve;
+    });
+  };
+
+  const askApproval = async (req: PermissionRequest & { reason: string }): Promise<ApprovalDecision> => {
     console.log(`\n${c.yellow("? Approval required")} [${req.toolName}] ${req.reason}`);
     if (req.diffPreview) {
       console.log(colorizeDiff(req.diffPreview));
     } else if (req.command) {
       console.log(`  $ ${c.bold(req.command)}`);
     }
-    return new Promise((resolve) => {
-      rl.question(c.bold("Allow? [y/N]: "), (ans) => {
-        resolve(/^y(es)?$/i.test(ans.trim()));
-      });
-    });
+    const ans = (await askLine(c.bold("Allow? [y] once / [a] session / [N] deny: "))).trim().toLowerCase();
+    if (ans === "a" || ans === "always" || ans === "session") return "allow-session";
+    if (ans === "y" || ans === "yes") return "allow-once";
+    return "deny";
   };
 
-  // Attach interactive approval callback dynamically via policy wrapper if desired.
-  const origCheck = session.agent.policy.check.bind(session.agent.policy);
-  session.agent.policy.check = async (req) => {
-    const decision = session.agent.policy.evaluate(req);
-    if (decision.allowed) return { allowed: true, reason: decision.reason };
-    if (!decision.requiresApproval) return { allowed: false, reason: decision.reason };
-    const approved = await askApproval({ ...req, reason: decision.reason });
-    return { allowed: approved, reason: approved ? "Approved by user" : "Denied by user" };
+  const attachPolicyPrompt = (s: HanSession) => {
+    s.agent.policy.check = async (req) => {
+      const decision = s.agent.policy.evaluate(req);
+      if (decision.allowed) return { allowed: true, reason: decision.reason };
+      if (!decision.requiresApproval) return { allowed: false, reason: decision.reason };
+      const resp = await askApproval({ ...req, reason: decision.reason });
+      if (resp === "allow-session") {
+        const key = req.action === "exec" && req.command
+          ? `exec:${req.command.trim().split(/\s+/).slice(0, 2).join(" ")}`
+          : `${req.action}:${req.toolName}`;
+        s.agent.policy.allowForSession(key);
+        return { allowed: true, reason: `Approved for session (${key})` };
+      }
+      const allowed = resp === "allow-once";
+      return { allowed, reason: allowed ? "Approved by user" : `Denied by user: ${decision.reason}` };
+    };
   };
-  void origCheck;
+
+  attachPolicyPrompt(session);
 
   const printHud = () => {
     const state = session.agent.getState();
@@ -57,31 +82,97 @@ export async function runInteractiveTui(session: HanSession): Promise<void> {
     );
   };
 
+  const switchSession = async (targetSessionId: string) => {
+    await session.agent.endSession("switched");
+    await session.close();
+    session = await HanSession.create({
+      workspaceRoot: session.workspaceRoot,
+      config: session.config,
+      resumeSessionId: targetSessionId,
+    });
+    attachPolicyPrompt(session);
+    console.log(c.green(`Switched to session: ${session.log.sessionId}`));
+    printHud();
+  };
+
+  const maybeOfferDistillation = async () => {
+    const st = session.agent.getState();
+    if (st.successfulToolCount < 5 || session.config.provider === "mock") return;
+    try {
+      const proposals = await session.distill();
+      if (proposals.memories.length === 0 && proposals.skills.length === 0) return;
+      console.log(c.bold(`\nSession distillation proposed ${proposals.memories.length} memory & ${proposals.skills.length} skill item(s):`));
+      for (const m of proposals.memories) {
+        console.log(`  [memory:${m.scope}/${m.section}] ${m.content}`);
+      }
+      for (const sk of proposals.skills) {
+        console.log(`  [skill:${sk.scope}] ${sk.name} — ${sk.description}`);
+      }
+      const ans = (await askLine(c.bold("Save distilled items for next session? [y/N]: "))).trim();
+      if (/^y(es)?$/i.test(ans)) {
+        const applied = session.applyProposals(proposals);
+        console.log(c.green(`Saved ${applied.savedMemories} memory note(s) and ${applied.savedSkills} skill(s).`));
+      }
+    } catch {
+      // Distillation is strictly best-effort on exit.
+    }
+  };
+
   // Soft Ctrl+C: abort active turn without killing session.
-  process.on("SIGINT", () => {
+  const onSigint = () => {
     if (running) {
       session.agent.abort();
       console.log(`\n${c.yellow("[aborted current turn — session preserved]")}`);
     } else {
       console.log(`\n${c.dim("Type /exit to quit.")}`);
     }
-  });
+  };
+  process.on("SIGINT", onSigint);
 
-  console.log(`${c.bold("Han-Agent")} v0.1.0 | type ${c.cyan("/help")} for commands`);
+  console.log(`${c.bold("Han-Agent")} v0.2.0 | type ${c.cyan("/help")} for commands`);
+  if (session.scheduledCuratorArchived.length > 0) {
+    console.log(
+      c.dim(
+        `[curator archived ${session.scheduledCuratorArchived.length} stale skill(s): ${session.scheduledCuratorArchived.map((s) => s.name).join(", ")} — restore with /skills restore <name>]`
+      )
+    );
+  }
   printHud();
 
+  let sawThinking = false;
   const renderEvent = (ev: RunEvent) => {
     switch (ev.type) {
+      case "thinking_delta":
+        if (!sawThinking) {
+          process.stdout.write(c.dim("[thinking] "));
+          sawThinking = true;
+        }
+        process.stdout.write(c.dim(ev.thinking));
+        break;
       case "text_delta":
+        if (sawThinking) {
+          process.stdout.write("\n");
+          sawThinking = false;
+        }
         process.stdout.write(ev.text);
         break;
       case "tool_start":
+        sawThinking = false;
         console.log(`\n${c.cyan("→")} ${c.bold(ev.name)} ${c.dim(JSON.stringify(ev.input).slice(0, 120))}`);
         break;
       case "tool_end": {
         const tag = ev.isError ? c.red("✗") : c.green("✓");
-        const firstLine = ev.content.split("\n")[0] ?? "";
-        console.log(`  ${tag} ${c.dim(firstLine.slice(0, 140))}`);
+        if (ev.name === "patch_file" && !ev.isError && ev.content.includes("@@")) {
+          const lines = ev.content.split("\n");
+          console.log(`  ${tag} ${c.dim(lines[0] ?? "")}`);
+          const diffStart = lines.findIndex((l) => l.startsWith("--- "));
+          if (diffStart !== -1) {
+            console.log(colorizeDiff(lines.slice(diffStart, diffStart + 18).join("\n")));
+          }
+        } else {
+          const firstLine = ev.content.split("\n")[0] ?? "";
+          console.log(`  ${tag} ${c.dim(firstLine.slice(0, 140))}`);
+        }
         break;
       }
       case "plan_updated":
@@ -108,45 +199,82 @@ export async function runInteractiveTui(session: HanSession): Promise<void> {
         console.log(`\n${c.red("ERROR:")} ${ev.message}`);
         break;
       case "turn_end":
+        sawThinking = false;
         console.log("");
         printHud();
+        process.stdout.write(c.bold("\nhan> "));
         break;
     }
   };
 
-  while (true) {
-    const input = await new Promise<string | null>((resolve) => {
-      rl.question(c.bold("\nhan> "), (line) => resolve(line));
-      rl.once("close", () => resolve(null));
+  process.stdout.write(c.bold("\nhan> "));
+
+  await new Promise<void>((resolveDone) => {
+    const finish = async () => {
+      if (exiting) return;
+      exiting = true;
+      process.off("SIGINT", onSigint);
+      await maybeOfferDistillation();
+      rl.close();
+      await session.agent.endSession("user_exit");
+      resolveDone();
+    };
+
+    rl.on("close", () => {
+      if (!exiting) void finish();
     });
-    if (input === null) break;
-    const trimmed = input.trim();
-    if (!trimmed) continue;
 
-    if (running) {
-      session.agent.steer(trimmed);
-      console.log(c.magenta("[queued as mid-run steering]"));
-      continue;
-    }
-
-    if (trimmed.startsWith("/")) {
-      const cmdRes = await handleSlashCommand(trimmed, session);
-      if (cmdRes.clear) console.clear();
-      if (cmdRes.output) console.log(cmdRes.output);
-      if (cmdRes.exit) break;
-      continue;
-    }
-
-    running = true;
-    try {
-      for await (const ev of session.agent.runTurn(trimmed)) {
-        renderEvent(ev);
+    rl.on("line", (rawLine) => {
+      if (pendingPromptResolve) {
+        const res = pendingPromptResolve;
+        pendingPromptResolve = null;
+        res(rawLine);
+        return;
       }
-    } finally {
-      running = false;
-    }
-  }
 
-  rl.close();
-  await session.agent.endSession("user_exit");
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        if (!running) process.stdout.write(c.bold("han> "));
+        return;
+      }
+
+      // LIVE mid-run steering when user types during an active agent turn.
+      if (running) {
+        session.agent.steer(trimmed);
+        console.log(c.magenta("[queued as mid-run steering]"));
+        return;
+      }
+
+      if (trimmed.startsWith("/")) {
+        void (async () => {
+          const cmdRes = await handleSlashCommand(trimmed, session);
+          if (cmdRes.clear) console.clear();
+          if (cmdRes.output) console.log(formatMarkdownBlock(cmdRes.output));
+          if (cmdRes.switchSessionId) {
+            await switchSession(cmdRes.switchSessionId);
+          }
+          if (cmdRes.exit) {
+            await finish();
+            return;
+          }
+          process.stdout.write(c.bold("\nhan> "));
+        })();
+        return;
+      }
+
+      running = true;
+      void (async () => {
+        try {
+          for await (const ev of session.agent.runTurn(trimmed)) {
+            renderEvent(ev);
+          }
+        } catch (err) {
+          console.log(`\n${c.red("ERROR:")} ${err instanceof Error ? err.message : String(err)}`);
+          process.stdout.write(c.bold("\nhan> "));
+        } finally {
+          running = false;
+        }
+      })();
+    });
+  });
 }

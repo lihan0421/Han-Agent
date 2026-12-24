@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { type PermissionMode, type SandboxMode } from "@han-agent/core";
-import { MemoryStore } from "@han-agent/memory";
+import { getSessionFilePath, listSessionIds, SessionLog, type PermissionMode, type SandboxMode } from "@han-agent/core";
+import { listArchivedSkills, MemoryStore, restoreSkill, runCuratorPass, scanSkills } from "@han-agent/memory";
 import { loadConfig, type HanConfig, type ProviderKind } from "./config.js";
 import { runDoctor } from "./doctor.js";
+import { runInit } from "./init.js";
 import { runRpcServer } from "./rpc.js";
 import { HanSession } from "./session.js";
 import { runInteractiveTui } from "./tui/app.js";
@@ -26,11 +27,12 @@ interface ParsedArgs {
   demo: boolean;
   help: boolean;
   version: boolean;
-  doctor: boolean;
-  memoryReindex: boolean;
+  subcommand?: "doctor" | "init" | "sessions" | "memory-reindex" | "memory-search" | "skills";
+  subArg?: string;
   resume?: string;
   model?: string;
   auxModel?: string;
+  baseURL?: string;
   provider?: ProviderKind;
   mode?: PermissionMode;
   sandbox?: SandboxMode;
@@ -44,8 +46,6 @@ function parseArgs(argv: string[]): ParsedArgs {
     demo: false,
     help: false,
     version: false,
-    doctor: false,
-    memoryReindex: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -58,15 +58,26 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (arg === "-p" || arg === "--print") out.prompt = argv[++i] ?? "";
     else if (arg === "--model") out.model = argv[++i];
     else if (arg === "--aux-model") out.auxModel = argv[++i];
+    else if (arg === "--base-url") out.baseURL = argv[++i];
     else if (arg === "--provider") out.provider = argv[++i] as ProviderKind;
     else if (arg === "--mode") out.mode = argv[++i] as PermissionMode;
     else if (arg === "--sandbox") out.sandbox = argv[++i] as SandboxMode;
     else if (arg === "--resume") out.resume = argv[++i];
     else if (arg === "--cwd") out.cwd = argv[++i];
-    else if (arg === "doctor") out.doctor = true;
-    else if (arg === "memory" && argv[i + 1] === "reindex") {
-      out.memoryReindex = true;
+    else if (!out.subcommand && arg === "doctor") out.subcommand = "doctor";
+    else if (!out.subcommand && arg === "init") out.subcommand = "init";
+    else if (!out.subcommand && arg === "sessions") out.subcommand = "sessions";
+    else if (!out.subcommand && arg === "memory" && argv[i + 1] === "reindex") {
+      out.subcommand = "memory-reindex";
       i++;
+    } else if (!out.subcommand && arg === "memory" && argv[i + 1] === "search") {
+      out.subcommand = "memory-search";
+      out.subArg = argv.slice(i + 2).join(" ");
+      break;
+    } else if (!out.subcommand && arg === "skills") {
+      out.subcommand = "skills";
+      out.subArg = argv.slice(i + 1).join(" ");
+      break;
     } else if (!arg.startsWith("-") && out.prompt === undefined) {
       out.prompt = arg;
     }
@@ -78,24 +89,29 @@ function printHelp(): void {
   console.log(`Han-Agent (han) v${VERSION} — Lightweight personal coding agent
 
 Usage:
-  han                              Start interactive TUI
-  han -p "<prompt>"                Run single turn (print mode)
-  han --json -p "<prompt>"         Run single turn and emit NDJSON events
-  han --rpc                        Start stdio JSON-RPC 2.0 server
-  han --demo [--json]              Run zero-key offline demo in isolated temp workspace
-  han doctor                       Check runtime, SQLite FTS5, git, rg & OS sandbox
-  han memory reindex               Rebuild SQLite FTS5 index from JSONL session logs
+  han                                  Start interactive TUI
+  han -p "<prompt>"                    Run single turn (print mode)
+  han --json -p "<prompt>"             Run single turn and emit NDJSON events
+  han --rpc                            Start stdio JSON-RPC 2.0 server
+  han --demo [--json]                  Run zero-key offline demo in isolated temp workspace
+  han init [options]                   Initialize ~/.han/config.json (0600 permissions)
+  han doctor                           Check runtime, SQLite FTS5, git, rg & OS sandbox
+  han sessions                         List recent saved JSONL sessions
+  han memory search "<query>"          Search past sessions via SQLite FTS5
+  han memory reindex                   Rebuild SQLite FTS5 index from JSONL session logs
+  han skills [list|curate|restore <n>] Manage reusable SKILL.md entries
 
 Options:
   --provider <anthropic|openai-responses|openai-compat>
-  --model <name>                   Main model name
-  --aux-model <name>               Optional cheaper model for compaction & distillation
+  --model <name>                       Main model name
+  --aux-model <name>                   Optional cheaper model for compaction & distillation
+  --base-url <url>                     Custom API base URL
   --mode <read-only|ask-on-write|auto-workspace>
   --sandbox <off|auto|seatbelt|bwrap>
-  --resume <session-id>            Resume a saved JSONL session
-  --cwd <path>                     Workspace directory
-  -v, --version                    Print version
-  -h, --help                       Show this help
+  --resume <session-id>                Resume a saved JSONL session
+  --cwd <path>                         Workspace directory
+  -v, --version                        Print version
+  -h, --help                           Show this help
 `);
 }
 
@@ -117,12 +133,30 @@ async function main(): Promise<void> {
   if (args.provider) overrides.provider = args.provider;
   if (args.model) overrides.model = args.model;
   if (args.auxModel) overrides.auxModel = args.auxModel;
+  if (args.baseURL) overrides.baseURL = args.baseURL;
   if (args.mode) overrides.mode = args.mode;
   if (args.sandbox) overrides.sandbox = args.sandbox;
 
   const config = loadConfig(workspaceRoot, overrides);
 
-  if (args.doctor) {
+  if (args.subcommand === "init") {
+    const res = runInit({
+      hanHome: config.hanHome,
+      provider: args.provider,
+      model: args.model,
+      baseURL: args.baseURL,
+      auxModel: args.auxModel,
+      mode: args.mode,
+      sandbox: args.sandbox,
+    });
+    console.log(`${res.created ? "Created" : "Updated"} ${res.configPath} (0600)`);
+    for (const [k, v] of Object.entries(res.configSummary)) {
+      console.log(`  ${k}: ${v}`);
+    }
+    return;
+  }
+
+  if (args.subcommand === "doctor") {
     const res = await runDoctor(config);
     for (const check of res.checks) {
       console.log(`${check.ok ? "✓" : "✗"} ${check.name.padEnd(14)} ${check.detail}`);
@@ -131,11 +165,88 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (args.memoryReindex) {
+  if (args.subcommand === "sessions") {
+    const ids = listSessionIds(config.hanHome).slice(0, 20);
+    if (ids.length === 0) {
+      console.log("No saved sessions.");
+      return;
+    }
+    for (const id of ids) {
+      const events = SessionLog.readFile(getSessionFilePath(id, config.hanHome));
+      const turns = events.filter((e) => e.type === "user_msg").length;
+      const firstGoal = events.find((e) => e.type === "user_msg");
+      const preview =
+        firstGoal && firstGoal.type === "user_msg" ? firstGoal.text.replace(/\s+/g, " ").slice(0, 60) : "";
+      console.log(`- ${id} (turns=${turns}) ${preview}`);
+    }
+    return;
+  }
+
+  if (args.subcommand === "memory-reindex") {
     const store = new MemoryStore(config.hanHome);
     const stats = store.rebuildFromJsonl(config.hanHome);
     store.close();
     console.log(`Rebuilt FTS5 index: ${stats.sessions} session(s), ${stats.eventsIndexed} event(s) indexed.`);
+    return;
+  }
+
+  if (args.subcommand === "memory-search") {
+    const query = (args.subArg ?? "").trim();
+    if (!query) {
+      console.error('Usage: han memory search "<query>"');
+      process.exitCode = 1;
+      return;
+    }
+    const store = new MemoryStore(config.hanHome);
+    const hits = store.search(query, { workspaceRoot, limit: 10 });
+    store.close();
+    if (hits.length === 0) {
+      console.log(`No matches for "${query}".`);
+      return;
+    }
+    for (const h of hits) {
+      console.log(`- [${h.ts.slice(0, 10)} | ${h.sessionId} | ${h.eventType}] ${h.snippet}`);
+    }
+    return;
+  }
+
+  if (args.subcommand === "skills") {
+    const parts = (args.subArg ?? "").trim().split(/\s+/).filter(Boolean);
+    const action = parts[0] ?? "list";
+    const name = parts.slice(1).join(" ");
+    if (action === "curate") {
+      const store = new MemoryStore(config.hanHome);
+      const res = runCuratorPass({ store, workspaceRoot, hanHome: config.hanHome });
+      store.close();
+      console.log(`Curator checked ${res.checkedCount} skill(s); archived ${res.archived.length}.`);
+      for (const a of res.archived) console.log(`  - archived ${a.name} [${a.scope}] -> ${a.archivePath}`);
+      return;
+    }
+    if (action === "restore") {
+      if (!name) {
+        console.error("Usage: han skills restore <name>");
+        process.exitCode = 1;
+        return;
+      }
+      const p = restoreSkill(name, "project", workspaceRoot, config.hanHome);
+      if (p.restored) {
+        console.log(p.reason);
+        return;
+      }
+      const g = restoreSkill(name, "global", workspaceRoot, config.hanHome);
+      console.log(g.reason);
+      process.exitCode = g.restored ? 0 : 1;
+      return;
+    }
+    const active = scanSkills(workspaceRoot, config.hanHome);
+    const archived = listArchivedSkills(workspaceRoot, config.hanHome);
+    console.log("Active skills:");
+    if (active.length === 0) console.log("  (none)");
+    else for (const s of active) console.log(`  - ${s.name} [${s.scope}]: ${s.description}`);
+    if (archived.length > 0) {
+      console.log("Archived (.archive/):");
+      for (const s of archived) console.log(`  - ${s.name} [${s.scope}]`);
+    }
     return;
   }
 
