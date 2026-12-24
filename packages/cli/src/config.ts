@@ -1,0 +1,120 @@
+import fs from "node:fs";
+import path from "node:path";
+import { getHanHome, type PermissionMode, type SandboxMode } from "@han-agent/core";
+
+export type ProviderKind = "anthropic" | "openai-responses" | "openai-compat" | "mock";
+
+export interface HanConfig {
+  provider: ProviderKind;
+  model: string;
+  apiKey?: string;
+  baseURL?: string;
+  auxProvider?: ProviderKind;
+  auxModel?: string;
+  auxApiKey?: string;
+  auxBaseURL?: string;
+  mode: PermissionMode;
+  sandbox: SandboxMode;
+  postEditCommand?: string;
+  maxStepsPerTurn: number;
+  hanHome: string;
+}
+
+interface RawConfigFile {
+  provider?: ProviderKind;
+  model?: string;
+  apiKey?: string;
+  baseURL?: string;
+  auxProvider?: ProviderKind;
+  auxModel?: string;
+  auxApiKey?: string;
+  auxBaseURL?: string;
+  mode?: PermissionMode;
+  sandbox?: SandboxMode;
+  postEditCommand?: string;
+  maxStepsPerTurn?: number;
+}
+
+function readJsonSafe(filePath: string): RawConfigFile {
+  if (!fs.existsSync(filePath)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8")) as RawConfigFile;
+  } catch {
+    return {};
+  }
+}
+
+export function loadConfig(workspaceRoot: string, overrides?: Partial<HanConfig>): HanConfig {
+  const hanHome = overrides?.hanHome ?? getHanHome();
+  const globalCfg = readJsonSafe(path.join(hanHome, "config.json"));
+  const projectCfg = readJsonSafe(path.join(workspaceRoot, ".han", "config.json"));
+
+  const merged: RawConfigFile = { ...globalCfg, ...projectCfg };
+
+  // Infer provider from environment if not explicitly set.
+  let provider: ProviderKind =
+    overrides?.provider ??
+    (process.env.HAN_PROVIDER as ProviderKind | undefined) ??
+    merged.provider ??
+    (process.env.ANTHROPIC_API_KEY
+      ? "anthropic"
+      : process.env.OPENAI_API_KEY
+        ? "openai-responses"
+        : process.env.HAN_BASE_URL
+          ? "openai-compat"
+          : "anthropic");
+
+  const defaultModel =
+    provider === "anthropic"
+      ? "claude-sonnet-4-5"
+      : provider === "openai-responses"
+        ? "gpt-4.1"
+        : "deepseek-chat";
+
+  const model = overrides?.model ?? process.env.HAN_MODEL ?? merged.model ?? defaultModel;
+
+  const apiKey =
+    overrides?.apiKey ??
+    process.env.HAN_API_KEY ??
+    (provider === "anthropic"
+      ? process.env.ANTHROPIC_API_KEY
+      : provider === "openai-responses"
+        ? process.env.OPENAI_API_KEY
+        : process.env.OPENAI_API_KEY ?? process.env.DEEPSEEK_API_KEY) ??
+    merged.apiKey;
+
+  const baseURL = overrides?.baseURL ?? process.env.HAN_BASE_URL ?? merged.baseURL;
+
+  const auxModel = overrides?.auxModel ?? process.env.HAN_AUX_MODEL ?? merged.auxModel;
+  const auxProvider = overrides?.auxProvider ?? merged.auxProvider ?? provider;
+  const auxApiKey = overrides?.auxApiKey ?? merged.auxApiKey ?? apiKey;
+  const auxBaseURL = overrides?.auxBaseURL ?? merged.auxBaseURL ?? baseURL;
+
+  const mode =
+    overrides?.mode ??
+    (process.env.HAN_MODE as PermissionMode | undefined) ??
+    merged.mode ??
+    "ask-on-write";
+
+  const sandbox =
+    overrides?.sandbox ??
+    (process.env.HAN_SANDBOX as SandboxMode | undefined) ??
+    merged.sandbox ??
+    "off";
+
+  return {
+    provider,
+    model,
+    apiKey,
+    baseURL,
+    auxProvider: auxModel ? auxProvider : undefined,
+    auxModel,
+    auxApiKey: auxModel ? auxApiKey : undefined,
+    auxBaseURL: auxModel ? auxBaseURL : undefined,
+    mode,
+    sandbox,
+    postEditCommand: overrides?.postEditCommand ?? merged.postEditCommand,
+    maxStepsPerTurn: overrides?.maxStepsPerTurn ?? merged.maxStepsPerTurn ?? 24,
+    hanHome,
+  };
+}

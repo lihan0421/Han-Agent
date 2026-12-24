@@ -1,0 +1,23 @@
+{
+  "name": "@han-agent/cli",
+  "version": "0.1.0",
+  "description": "CLI, zero-dependency differential TUI, headless --json/--rpc modes, and doctor for Han-Agent",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "han": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@han-agent/ai": "0.1.0",
+    "@han-agent/core": "0.1.0",
+    "@han-agent/memory": "0.1.0"
+  },
+  "files": ["dist"]
+}

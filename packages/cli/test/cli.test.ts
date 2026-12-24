@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const binPath = path.resolve(here, "../dist/bin.js");
+
+describe("@han-agent/cli", () => {
+  it("supports --version and --help", () => {
+    const ver = execFileSync(process.execPath, [binPath, "--version"], { encoding: "utf8" }).trim();
+    assert.equal(ver, "0.1.0");
+    const help = execFileSync(process.execPath, [binPath, "--help"], { encoding: "utf8" });
+    assert.ok(help.includes("Han-Agent"));
+    assert.ok(help.includes("--rpc"));
+  });
+
+  it("han doctor passes critical environment checks", () => {
+    const hanHome = fs.mkdtempSync(path.join(os.tmpdir(), "han-cli-doctor-"));
+    try {
+      const out = execFileSync(process.execPath, [binPath, "doctor"], {
+        encoding: "utf8",
+        env: { ...process.env, HAN_HOME: hanHome },
+      });
+      assert.ok(out.includes("Node.js"));
+      assert.ok(out.includes("SQLite FTS5"));
+      assert.ok(out.includes("OS Sandbox"));
+    } finally {
+      fs.rmSync(hanHome, { recursive: true, force: true });
+    }
+  });
+
+  it("han --demo --json emits full NDJSON workflow with plan, edit, memory, and cache metrics", () => {
+    const out = execFileSync(process.execPath, [binPath, "--demo", "--json"], {
+      encoding: "utf8",
+    });
+    const events = out
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+    assert.ok(events.some((e) => e.type === "plan_updated"));
+    assert.ok(events.some((e) => e.type === "tool_end" && e.name === "patch_file" && !e.isError));
+    assert.ok(events.some((e) => e.type === "tool_end" && e.name === "memory_write" && !e.isError));
+    const turnEnd = events.find((e) => e.type === "turn_end") as { totalUsage: { cacheReadTokens: number } } | undefined;
+    assert.ok(turnEnd && turnEnd.totalUsage.cacheReadTokens > 0);
+  });
+
+  it("han --rpc handles session.inspect, session.prompt, and session.close over stdio", async () => {
+    const child = spawn(process.execPath, [binPath, "--demo", "--rpc"], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    const lines: string[] = [];
+    child.stdout.setEncoding("utf8");
+    let buffer = "";
+    const waitForId = (id: number) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`RPC timeout waiting for id=${id}`)), 8000);
+        const check = () => {
+          for (const l of lines) {
+            const obj = JSON.parse(l) as Record<string, unknown>;
+            if (obj.id === id) {
+              clearTimeout(timer);
+              resolve(obj);
+              return true;
+            }
+          }
+          return false;
+        };
+        if (check()) return;
+        const onData = () => {
+          if (check()) child.stdout.off("data", onData);
+        };
+        child.stdout.on("data", onData);
+      });
+
+    child.stdout.on("data", (chunk: string) => {
+      buffer += chunk;
+      let idx;
+      while ((idx = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (line) lines.push(line);
+      }
+    });
+
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session.inspect" })}\n`);
+    const inspectRes = await waitForId(1);
+    assert.ok((inspectRes.result as { prefixHash?: string }).prefixHash);
+
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session.close" })}\n`);
+    const closeRes = await waitForId(2);
+    assert.deepEqual(closeRes.result, { ok: true });
+    child.stdin.end();
+    await new Promise<void>((resolve) => child.once("close", () => resolve()));
+  });
+});

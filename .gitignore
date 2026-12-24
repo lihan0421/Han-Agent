@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-test/
+dist-release/
+*.tsbuildinfo
+.DS_Store
+*.log
+.han/

@@ -1,0 +1,9 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/ai" },
+    { "path": "./packages/core" },
+    { "path": "./packages/memory" },
+    { "path": "./packages/cli" }
+  ]
+}
